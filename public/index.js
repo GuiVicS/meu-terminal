@@ -3,7 +3,6 @@
  * App shell: wires the workspace (tabs + terminals) to the header, status bar,
  * mobile shortcut bar, fullscreen/focus mode, menus and the service worker.
  */
-import { startLiquidGlass } from './ui/liquidGlass.js';
 import { watchScrollAreas, watchTopbarHeight } from './ui/edgeFade.js';
 import { watchEdgeBlur } from './ui/edgeBlur.js';
 import { hasTextSelection } from './ui/textSelection.js';
@@ -432,7 +431,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     const ensureSidebar = () => {
         const on = isDesktopNow();
         document.documentElement.toggleAttribute('data-desktop', on);
-        setTimeout(startLiquidGlass, 0); // depois da tela abrir (só vale onde há suporte)
         watchTopbarHeight();
         watchScrollAreas();
         watchEdgeBlur();

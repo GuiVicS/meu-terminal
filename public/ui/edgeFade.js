@@ -107,7 +107,7 @@ export function watchScrollAreas() {
     const scan = () => {
         queued = false;
         document.querySelectorAll(SCROLL_AREAS).forEach(el => {
-            if (attached.has(el) || el.closest('.browser-panel, .lens-mirror')) return;
+            if (attached.has(el) || el.closest('.browser-panel')) return;
             attached.add(el);
             attachEdgeFade(el);
         });
