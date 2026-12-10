@@ -26,10 +26,10 @@ const PROGRESS_EVERY_MS = 3 * 60 * 1000;
 const SEEN_KEEP = 400;
 const MAX_FILES_BACK = 5;
 const SEND_FILE_MAX = 60 * 1024 * 1024;
-const FILE_RE = /(\/[\w\-./@+À-ÿ ]*?\.(?:png|jpe?g|webp|gif|pdf|mp4|mov|webm|mp3|ogg|wav|m4a|xlsx|docx|pptx|csv|zip|md|txt|html|svg))(?=[\s`'")\],;:!?]|$)/gi;
+const FILE_RE = /(\/[\w\-./@+À-ÿ ]*?\.(?:png|jpe?g|webp|gif|pdf|mp4|mov|webm|mp3|ogg|opus|wav|m4a|xlsx|docx|pptx|csv|zip|md|txt|html|svg))(?=[\s`'")\],;:!?]|$)/gi;
 const MIME = {
     png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', svg: 'image/svg+xml',
-    mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mp3: 'audio/mpeg', ogg: 'audio/ogg', wav: 'audio/wav', m4a: 'audio/mp4',
+    mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mp3: 'audio/mpeg', ogg: 'audio/ogg', opus: 'audio/ogg', wav: 'audio/wav', m4a: 'audio/mp4',
     pdf: 'application/pdf', zip: 'application/zip', csv: 'text/csv', md: 'text/markdown', txt: 'text/plain', html: 'text/html',
     xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -229,6 +229,12 @@ class WhatsAppBot {
         if (stat.size > SEND_FILE_MAX) throw new Error(`${path.basename(file)} tem ${Math.round(stat.size / 1048576)} MB (máx. 60 MB).`);
         const ext = path.extname(file).slice(1).toLowerCase();
         const mimetype = MIME[ext] || 'application/octet-stream';
+        // Áudio vai como áudio de verdade (toca no próprio WhatsApp), não como documento
+        if (mimetype.startsWith('audio/')) {
+            const sent = await this.client().sendAudio(this.config().groupId, fs.readFileSync(file).toString('base64'));
+            if (sent?.key?.id) this.sentIds.add(sent.key.id);
+            return;
+        }
         const mediatype = /^image\/(png|jpeg|webp|gif)$/.test(mimetype) ? 'image' : /^video\/(mp4)$/.test(mimetype) ? 'video' : 'document';
         const sent = await this.client().sendMedia(this.config().groupId, {
             mediatype, mimetype, media: fs.readFileSync(file).toString('base64'), fileName: path.basename(file), caption: withMark(caption),
