@@ -5001,3 +5001,7 @@ html, body { overflow-x: hidden; }
     :root[data-desktop] .ag-selectors .ag-select { gap: 5px; }
     :root[data-desktop] .ag-selectors .ag-select-name { display: inline; font-style: normal; font-size: 12px; color: var(--text-3); white-space: nowrap; }
 }
+/* Galeria (+) aberta com uma aba ativa: a barra de abas subia para a camada 20 e ficava por cima
+   do topo da galeria (que mora dentro da .workspace isolada). A galeria é tela cheia: a barra some
+   enquanto ela está aberta; fechar (X) ou escolher um app traz a barra de volta. */
+body:has(.new-session:not([hidden])) .topbar { visibility: hidden !important; }
