@@ -4670,7 +4670,7 @@ svg.ft { flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke
 /* ---------- lista ---------- */
 .fm-head { display: none; }
 .fm-list {
-    flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; outline: none; overscroll-behavior: contain;
+    position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; outline: none; overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent;
     padding: 4px var(--fm-pad-x) calc(var(--fm-bottom-room) + var(--fm-bars-h));
 }
@@ -4690,6 +4690,13 @@ svg.ft { flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke
 .fm-check { display: none; flex-shrink: 0; color: var(--text-3); }
 .fm-list.selecting .fm-check { display: inline-grid; }
 .fm-row.selected .fm-check { color: var(--accent); }
+.fm-row.selected .fm-check svg circle { fill: var(--accent); }
+.fm-row.selected .fm-check svg path { stroke: var(--accent-fg); stroke-width: 2.4; }
+/* retângulo de seleção do mouse */
+.fm-marquee {
+    position: absolute; z-index: 3; pointer-events: none; border: 1px solid var(--accent); border-radius: 2px;
+    background: color-mix(in oklab, var(--accent) 16%, transparent);
+}
 .fm-icon { position: relative; flex-shrink: 0; display: grid; place-items: center; width: 36px; height: 36px; }
 .fm-icon svg.ft { width: 32px; height: 32px; }
 .fm-icon.is-thumb { overflow: hidden; border-radius: 8px; background: var(--surface-2); }
@@ -4977,6 +4984,16 @@ svg.ft { flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke
 .fm-cmdbar { align-items: center; gap: 4px; min-height: 46px; padding: 2px 12px 8px; border-bottom: 1px solid var(--line-soft); overflow-x: auto; scrollbar-width: none; }
 .fm-cmd-left, .fm-cmd-right { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
 .fm-cmd-left.has-sel { padding: 2px; border-radius: 12px; background: color-mix(in oklab, var(--accent) 8%, transparent); }
+/* Pouco espaço (painel de mídia aberto, janela estreita): as ações da seleção ficam só com o ícone (o nome aparece ao passar o mouse) */
+.fm[data-mode="desk"] .fm-main { container-type: inline-size; container-name: fm-main; }
+@container fm-main (max-width: 940px) {
+    .fm-cmd-left.has-sel .btn-x:not(.primary) > span { display: none; }
+    .fm-cmd-left.has-sel .btn-x:not(.primary) { width: 34px; padding: 0; justify-content: center; }
+}
+@container fm-main (max-width: 620px) {
+    .fm-cmd-left .btn-x > span, .fm-cmd-right .btn-x > span { display: none; }
+    .fm-cmd-left .btn-x, .fm-cmd-right .btn-x { width: 34px; padding: 0; justify-content: center; }
+}
 .fm-ctx-count { padding: 0 10px 0 8px; font-size: 13.5px; font-weight: 600; white-space: nowrap; color: var(--accent); }
 .fm[data-mode="desk"] .fm-filterbar, .fm[data-mode="desk"] .fm-selbar, .fm[data-mode="desk"] .fm-pastebar { display: none; }
 .fm[data-mode="desk"] .fm-results-bar { margin: 8px 12px 0; }
@@ -5003,7 +5020,7 @@ svg.ft { flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke
 }
 .fm[data-mode="desk"][data-view="list"] .fm-size { text-align: right; }
 .fm[data-mode="desk"] .fm-more, .fm[data-mode="desk"] .fm-check { display: none !important; }
-.fm[data-mode="desk"] .fm-row.selected { background: color-mix(in oklab, var(--accent) 15%, transparent); }
+.fm[data-mode="desk"] .fm-row.selected { background: color-mix(in oklab, var(--accent) 15%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 38%, transparent); }
 .fm[data-mode="desk"] .fm-status {
     display: flex; flex-shrink: 0; align-items: center; gap: 14px; height: 32px; padding: 0 14px; border-top: 1px solid var(--line-soft);
     color: var(--text-3); font-size: 12.5px;
@@ -5043,6 +5060,7 @@ svg.ft { flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke
 .fm-art { position: relative; display: grid; place-items: center; flex-shrink: 0; height: 172px; border-radius: 16px; overflow: hidden; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line-soft); }
 .fm-art svg.ft { width: 76px; height: 76px; stroke-width: 1.2; }
 .fm-art-multi { color: var(--text-3); }
+.fm-det-audio { width: 100%; height: 40px; }
 .fm-art img, .fm-art video { width: 100%; height: 100%; object-fit: contain; }
 .fm-art.is-text, .fm-art.is-doc { display: block; padding: 12px 14px; background: var(--bg); text-align: left; overflow: hidden;
     -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }

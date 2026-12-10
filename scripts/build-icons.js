@@ -135,6 +135,9 @@ const ICONS = {
     pause: 'pause',
     lock: 'lock',
     lockOpen: 'lock-open',
+    // Arquivos: marcar no modo seleção do celular
+    circle: 'circle',
+    circleCheck: 'circle-check',
 };
 
 const escapeAttr = value => String(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');

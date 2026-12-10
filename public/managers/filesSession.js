@@ -641,6 +641,7 @@ export default class FilesSession {
         if (moved) {
             this.selection.clear();
             this.selectMode = false;
+            this.touchSelect = false;
             this.cursor = -1;
             this.anchor = -1;
             this.filter = '';
@@ -820,7 +821,7 @@ export default class FilesSession {
         const inTrash = this.inTrash();
         const clip = shared.clipboard;
         const btn = (act, ic, label, { title = '', primary = false, danger = false, disabled = false, sq = false, pressed } = {}) => `<button type="button" class="btn-x${primary ? ' primary' : ''}${danger ? ' danger' : ''}${sq ? ' sq' : ''}" data-do="${act}"`
-            + `${title ? ` title="${esc(title)}"` : ''}${sq ? ` aria-label="${esc(label)}"` : ''}${pressed !== undefined ? ` aria-pressed="${pressed}"` : ''}${disabled ? ' disabled' : ''}>${icon(ic, 16)}${sq ? '' : `<span>${esc(label)}</span>`}</button>`;
+            + `${title ? ` title="${esc(title)}"` : ''} aria-label="${esc(label)}"${pressed !== undefined ? ` aria-pressed="${pressed}"` : ''}${disabled ? ' disabled' : ''}>${icon(ic, 16)}${sq ? '' : `<span>${esc(label)}</span>`}</button>`;
         let left;
         if (n) {
             const one = n === 1 ? selected[0] : null;
@@ -845,7 +846,7 @@ export default class FilesSession {
             + (this.undoStack.length ? btn('undo', 'undo-2', 'Desfazer', { title: 'Desfazer (Ctrl+Z)' }) : '');
         const right = (this.prefs.view === 'grid' ? btn('sort-menu', 'sort', `Ordenar: ${SORT_SHORT[this.prefs.sort]}`, { title: 'Ordenar' }) : '')
             + `<span class="fm-seg" role="group" aria-label="Visualização">${btn('view-list', 'listView', 'Lista', { sq: true, pressed: this.prefs.view === 'list', title: 'Lista com detalhes' })}${btn('view-grid', 'grid', 'Grade', { sq: true, pressed: this.prefs.view === 'grid', title: 'Grade' })}</span>`
-            + btn('details', 'panelLeft', 'Painel de detalhes', { sq: true, pressed: this.prefs.details !== false, title: 'Painel de detalhes' })
+            + btn('details', 'panelLeft', 'Painel de prévia de mídia', { sq: true, pressed: this.prefs.details !== false, title: 'Prévia de imagens, vídeos e áudios' })
             + btn('folder-menu', 'more', 'Mais ações da pasta', { sq: true, title: 'Mais ações da pasta' });
         cmdbar.innerHTML = `<div class="fm-cmd-left${n ? ' has-sel' : ''}">${left}${extra ? `<span class="fm-sep"></span>${extra}` : ''}</div><span class="fm-grow"></span><div class="fm-cmd-right">${right}</div>`;
         const panelBtn = cmdbar.querySelector('[data-do="details"] svg');
@@ -867,8 +868,15 @@ export default class FilesSession {
     renderDetails(selected) {
         const { details } = this.el;
         if (this.mode !== 'desk') return;
-        this.el.root.classList.toggle('details-closed', this.prefs.details === false);
-        if (this.prefs.details === false) return;
+        // Só para mídia (imagem, vídeo, áudio) com um item selecionado; pastas e outros arquivos não abrem o painel
+        const media = selected.length === 1 && selected[0].type !== 'dir' && MEDIA_CATEGORIES.has(categoryOf(selected[0]));
+        const closed = this.prefs.details === false || !media;
+        this.el.root.classList.toggle('details-closed', closed);
+        if (closed) {
+            this.detailSeq++;
+            details.innerHTML = '';
+            return;
+        }
         const seq = ++this.detailSeq;
         if (selected.length > 1) {
             const size = selected.reduce((sum, e) => sum + (e.size || 0), 0);
@@ -891,7 +899,9 @@ export default class FilesSession {
         if (entry && local && cat === 'image' && (entry.size || 0) < THUMB_MAX) {
             art = `<div class="fm-art fm-art-img${['png', 'svg', 'gif', 'webp', 'avif', 'ico'].includes(extOf(entry.name)) ? ' checker' : ''}"><img alt="" src="${esc(this.rawUrl(entry, { render: extOf(entry.name) === 'svg' ? 1 : undefined }))}"></div>`;
         } else if (entry && local && cat === 'video') {
-            art = `<div class="fm-art fm-art-img"><video muted playsinline preload="metadata" src="${esc(this.rawUrl(entry))}#t=0.5"></video></div>`;
+            art = `<div class="fm-art fm-art-img"><video controls playsinline preload="metadata" src="${esc(this.rawUrl(entry))}#t=0.5"></video></div>`;
+        } else if (entry && local && cat === 'audio') {
+            art = `<div class="fm-art ${fi.cls}">${fi.svg}</div><audio class="fm-det-audio" controls preload="none" src="${esc(this.rawUrl(entry))}"></audio>`;
         }
         const where = entry ? this.parentOf(entry) : (this.parent || this.path);
         const count = (this.entries || []).filter(e => this.prefs.hidden || !e.name.startsWith('.')).length;
@@ -1376,7 +1386,7 @@ export default class FilesSession {
             + `${e.name.startsWith('.') ? ' dotfile' : ''}" role="option" id="${this.id}-r${i}" data-i="${i}"`
             + ` aria-selected="${selected}" aria-label="${esc(e.name)}" data-kind="${categoryOf(e)}"${coarse() ? '' : ' draggable="true"'}>`
             + '<span class="fm-cell-name">'
-            + `<span class="fm-check" aria-hidden="true">${icon(selected ? 'squareCheck' : 'square', 18)}</span>`
+            + `<span class="fm-check" aria-hidden="true">${icon(selected ? 'circleCheck' : 'circle', 20)}</span>`
             + this.thumbHtml(e)
             + '<span class="fm-name">'
             + (renaming ? `<input class="fm-ren" value="${esc(e.name)}" aria-label="Novo nome" spellcheck="false">` : this.nameHtml(e))
@@ -1422,7 +1432,7 @@ export default class FilesSession {
 
     renderList() {
         const { list } = this.el;
-        list.classList.toggle('selecting', this.selection.size > 0 || this.selectMode);
+        list.classList.toggle('selecting', this.checkMode());
         list.setAttribute('aria-busy', String(!!this.skeleton));
         if (this.skeleton || (!this.path && this.loading)) {
             this.win = null;
@@ -1501,14 +1511,15 @@ export default class FilesSession {
 
     /** Re-renders only selection classes (fast path for clicks). */
     renderSelection() {
-        this.el.list.classList.toggle('selecting', this.selection.size > 0 || this.selectMode);
+        if (!this.selection.size && !this.selectMode) this.touchSelect = false; // desmarcou o último: sai do modo
+        this.el.list.classList.toggle('selecting', this.checkMode());
         this.el.list.querySelectorAll('.fm-row:not(.fm-skel)').forEach(row => {
             const e = this.visible[Number(row.dataset.i)];
             const on = !!e && this.selection.has(e.path);
             if (row.classList.contains('selected') !== on) {
                 row.classList.toggle('selected', on);
                 row.setAttribute('aria-selected', String(on));
-                row.querySelector('.fm-check').innerHTML = icon(on ? 'squareCheck' : 'square', 18);
+                row.querySelector('.fm-check').innerHTML = icon(on ? 'circleCheck' : 'circle', 20);
             }
             row.classList.toggle('cursor', Number(row.dataset.i) === this.cursor);
         });
@@ -1533,7 +1544,7 @@ export default class FilesSession {
         this.process = n ? `${n} selecionado${n > 1 ? 's' : ''}` : null;
         const { selbar, pastebar } = this.el;
         const desk = this.mode === 'desk';
-        selbar.hidden = desk || (!n && !this.selectMode);
+        selbar.hidden = desk || !this.checkMode();
         if (!selbar.hidden) {
             const items = this.selectedEntries();
             const one = items.length === 1 ? items[0] : null;
@@ -1590,6 +1601,14 @@ export default class FilesSession {
 
     // ---------- selection ----------
 
+    /**
+     * As bolinhas de marcar só aparecem no modo seleção do toque: "Selecionar" no menu da pasta ou
+     * toque longo. Com mouse, a seleção é só a cor de fundo (como no Windows).
+     */
+    checkMode() {
+        return this.selectMode || (this.touchSelect && this.selection.size > 0);
+    }
+
     selectedEntries() {
         const all = this.results ? this.results.entries : this.entries;
         return all.filter(e => this.selection.has(e.path));
@@ -1640,6 +1659,7 @@ export default class FilesSession {
         if (!this.selection.size && !this.selectMode) return;
         this.selection.clear();
         this.selectMode = false;
+        this.touchSelect = false;
         this.renderSelection();
     }
 
@@ -2053,10 +2073,19 @@ export default class FilesSession {
             return row ? Number(row.dataset.i) : -1;
         };
 
+        list.addEventListener('mousedown', e => {
+            if (!this.marqueeArming) return;
+            this.marqueeArming = false;
+            e.preventDefault();
+        });
         list.addEventListener('pointerdown', e => {
             lastPointer = e.pointerType;
             suppressClick = false;
-            if (e.pointerType === 'mouse') return;
+            if (e.pointerType === 'mouse') {
+                this.marqueeDone = false;
+                this.startMarquee(e); // o clique que fecha o retângulo é ignorado (marqueeDone)
+                return;
+            }
             const i = rowIndex(e.target);
             if (i < 0 || e.target.closest('.fm-more')) return;
             press = { i, x: e.clientX, y: e.clientY };
@@ -2066,6 +2095,7 @@ export default class FilesSession {
                     haptic('medium');
                 } catch { /* needs a user gesture on some browsers */ }
                 const entry = this.visible[i];
+                this.touchSelect = true;
                 if (entry && !this.selection.has(entry.path)) this.toggle(i);
                 press = null;
             }, LONG_PRESS);
@@ -2100,6 +2130,10 @@ export default class FilesSession {
                 suppressClick = false;
                 return undefined;
             }
+            if (this.marqueeDone) { // o clique que fecha o retângulo
+                this.marqueeDone = false;
+                return undefined;
+            }
             const i = rowIndex(e.target);
             if (i < 0) {
                 if (lastPointer === 'mouse' && !e.ctrlKey && !e.metaKey && !e.shiftKey) this.clearSelection();
@@ -2113,12 +2147,11 @@ export default class FilesSession {
             const touch = lastPointer !== 'mouse';
             if (touch) {
                 // Modo seleção: toques marcam; senão, toque abre
-                if (this.selection.size || this.selectMode || e.target.closest('.fm-check')) this.toggle(i);
+                if (this.checkMode()) this.toggle(i);
                 else this.open(this.visible[i]);
                 return undefined;
             }
-            if (e.target.closest('.fm-check')) this.toggle(i);
-            else if (e.shiftKey) this.selectRange(i);
+            if (e.shiftKey) this.selectRange(i);
             else if (e.ctrlKey || e.metaKey) this.toggle(i);
             else this.selectOnly(i);
             return undefined;
@@ -2177,6 +2210,96 @@ export default class FilesSession {
             this.dragItems = null;
             this.panel.querySelectorAll('.drop-target').forEach(el => el.classList.remove('drop-target'));
         });
+    }
+
+    /**
+     * Seleção com o mouse arrastando um retângulo, como no Windows: começa no vazio da lista (fora do
+     * nome e do ícone, que arrastam o arquivo). Ctrl ou Shift somam à seleção que já havia.
+     * @returns {boolean|Promise<boolean>} se virou retângulo (o clique do fim é ignorado)
+     */
+    startMarquee(e) {
+        const { list } = this.el;
+        if (e.button !== 0 || this.renaming || e.target.closest('input, button, .fm-empty, .fm-note')) return false;
+        const row = e.target.closest('.fm-row');
+        // Na grade o bloco inteiro é o item; na lista, o nome e o ícone arrastam o arquivo
+        if (row && (this.prefs.view === 'grid' || e.target.closest('.fm-n1, .fm-n2, .fm-icon, .fm-link'))) return false;
+        if (e.offsetX > list.clientWidth) return false; // barra de rolagem
+        e.preventDefault(); // nem arrastar o arquivo nem selecionar texto
+        this.marqueeArming = true; // o mousedown que vem junto também é cancelado (bindList)
+        list.focus({ preventScroll: true });
+        const box = list.getBoundingClientRect();
+        const at = ev => ({ x: ev.clientX - box.left + list.scrollLeft, y: ev.clientY - box.top + list.scrollTop });
+        const start = at(e);
+        const base = e.ctrlKey || e.metaKey || e.shiftKey ? new Set(this.selection) : new Set();
+        let rect = null;
+        let last = e;
+        let frame = 0;
+        let scrollTimer = 0;
+        const el = document.createElement('div');
+        el.className = 'fm-marquee';
+        const update = () => {
+            frame = 0;
+            const now = at(last);
+            const x1 = Math.min(start.x, now.x);
+            const y1 = Math.min(start.y, now.y);
+            const x2 = Math.max(start.x, now.x);
+            const y2 = Math.max(start.y, now.y);
+            if (!rect && Math.hypot(x2 - x1, y2 - y1) < 5) return;
+            if (!rect) list.appendChild(el);
+            rect = { x1, y1, x2, y2 };
+            Object.assign(el.style, { left: `${x1}px`, top: `${y1}px`, width: `${x2 - x1}px`, height: `${y2 - y1}px` });
+            const next = new Set(base);
+            let lastHit = -1;
+            for (const r of list.querySelectorAll('.fm-row:not(.fm-skel)')) {
+                const b = r.getBoundingClientRect();
+                const rx1 = b.left - box.left + list.scrollLeft;
+                const ry1 = b.top - box.top + list.scrollTop;
+                if (rx1 < x2 && rx1 + b.width > x1 && ry1 < y2 && ry1 + b.height > y1) {
+                    const i = Number(r.dataset.i);
+                    const entry = this.visible[i];
+                    if (entry) {
+                        next.add(entry.path);
+                        lastHit = i;
+                    }
+                }
+            }
+            this.selection = next;
+            if (lastHit >= 0) this.cursor = lastHit;
+            this.renderSelection();
+        };
+        const schedule = () => { if (!frame) frame = requestAnimationFrame(update); };
+        // Perto da borda de cima ou de baixo, a lista rola sozinha
+        const autoScroll = () => {
+            const y = last.clientY;
+            const step = y < box.top + 24 ? -14 : y > box.bottom - 24 ? 14 : 0;
+            if (step && rect) {
+                list.scrollTop += step;
+                schedule();
+            }
+            scrollTimer = requestAnimationFrame(autoScroll);
+        };
+        scrollTimer = requestAnimationFrame(autoScroll);
+        const move = ev => {
+            last = ev;
+            schedule();
+        };
+        const up = () => {
+            window.removeEventListener('pointermove', move);
+            window.removeEventListener('pointerup', up);
+            window.removeEventListener('pointercancel', up);
+            cancelAnimationFrame(scrollTimer);
+            if (frame) {
+                cancelAnimationFrame(frame);
+                update();
+            }
+            el.remove();
+            if (rect) this.anchor = this.cursor;
+            this.marqueeDone = !!rect;
+        };
+        window.addEventListener('pointermove', move);
+        window.addEventListener('pointerup', up);
+        window.addEventListener('pointercancel', up);
+        return false;
     }
 
     // ---------- keyboard ----------
