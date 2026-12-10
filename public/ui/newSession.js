@@ -1,7 +1,7 @@
 /**
  * newSession.js
  * "Home screen" for the workspace: an app grid (like a phone's home screen) to open a Terminal,
- * Navegador, Arquivos, Anotações, an agent conversation or a vibecoding project, plus recently
+ * Navegador, Arquivos, Anotações, an agent conversation, plus recently
  * closed sessions. Shown whenever no tab is open (it stays until something is), and as a
  * dismissible overlay from "+" / the menu otherwise. "Opções avançadas" reaches the classic form
  * (custom name, starting directory, URL). Rendered inside the workspace (over the terminals),
@@ -34,13 +34,12 @@ const APPS = [
     { kind: 'files', icon: 'folder', label: 'Arquivos', color: 'orange', flag: 'filesAvailable' },
     { kind: 'notes', icon: 'notes', label: 'Anotações', color: 'yellow', flag: 'notesAvailable' },
     { special: 'agent', icon: 'bot', label: 'Agente', color: 'purple' },
-    { special: 'vibecode', icon: 'zap', label: 'Vibecoding', color: 'cyan' },
 ];
 
 export default class NewSessionPage {
     /**
      * @param {HTMLElement} host - workspace element the page is placed in
-     * @param {{ onCreate: Function, onAgent: Function, onVibecode: Function, onCancel: Function, onForget: Function }} handlers
+     * @param {{ onCreate: Function, onAgent: Function, onCancel: Function, onForget: Function }} handlers
      */
     constructor(host, handlers) {
         this.handlers = handlers;
@@ -132,7 +131,6 @@ export default class NewSessionPage {
             const tile = e.target.closest('.app-tile');
             if (!tile || tile.hidden) return;
             if (tile.dataset.special === 'agent') this.handlers.onAgent(tile);
-            else if (tile.dataset.special === 'vibecode') this.handlers.onVibecode();
             // Anotações is one shared notebook, not something to name/point at a folder - no form needed.
             else if (tile.dataset.kind === 'notes') this.handlers.onCreate({ kind: 'notes' });
             else this.showForm(tile.dataset.kind, { fixed: true });

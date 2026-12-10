@@ -162,37 +162,6 @@ const TOOLS = [
             },
         },
     },
-    {
-        name: 'start_vibecoding',
-        description: 'Modo vibecoding: abre um formulário na tela do usuário (nome do projeto, tipo, o que quer construir, pasta) '
-            + 'e, quando ele responde, cria a pasta e prepara o ambiente: tela dividida com o SEU terminal e uma prévia ao vivo, '
-            + 'mais uma aba de Arquivos do projeto. Retorna as respostas e as instruções para você construir o projeto. '
-            + 'Use quando o usuário quiser começar um projeto novo / "vibecodar". Espera até wait_seconds pela resposta; '
-            + 'se voltar status "waiting", chame vibecoding_result com o request_id.',
-        inputSchema: {
-            type: 'object',
-            properties: {
-                project_name: { type: 'string', description: 'Sugestão de nome (o usuário pode mudar).' },
-                description: { type: 'string', description: 'Sugestão do que construir (o usuário pode mudar).' },
-                kind: { type: 'string', enum: ['static', 'vite', 'next', 'api', 'other'], description: 'Sugestão de tipo.' },
-                path: { type: 'string', description: 'Sugestão de pasta (padrão ~/projetos/<nome>).' },
-                terminal_tab_id: { type: 'string', description: 'Valor de $MEUTERMINAL_TAB_ID (a sua aba de terminal).' },
-                wait_seconds: { type: 'number', description: 'Quanto esperar pela resposta (padrão 600, máximo 900).' },
-            },
-        },
-    },
-    {
-        name: 'vibecoding_result',
-        description: 'Continua esperando a resposta de um formulário do start_vibecoding que voltou com status "waiting".',
-        inputSchema: {
-            type: 'object',
-            properties: {
-                request_id: { type: 'string' },
-                wait_seconds: { type: 'number', description: 'Padrão 600, máximo 900.' },
-            },
-            required: ['request_id'],
-        },
-    },
 ];
 
 class ToolError extends Error {}
@@ -208,45 +177,15 @@ class ToolError extends Error {}
  */
 function createMcpTools({
     sessions, store, browsers, files, listPorts, normalizeUrl, port,
-    live, vibe, setLiveReload, agentTerminal, notifier, whatsapp = null,
+    live, setLiveReload, agentTerminal, notifier, whatsapp = null,
 }) {
     let lastBrowserTab = null;
-    const vibeRequests = new Map(); // request_id -> { promise, terminalTabId, settled }
 
     /** Shows two tabs side by side on every open app window. */
     function split(a, b) {
         sessions.broadcast({ type: 'split', a, b, focus: a });
     }
 
-    /** Waits for a vibecoding form up to wait_seconds; then sets the project up. */
-    async function awaitVibe(requestId, waitSeconds) {
-        const entry = vibeRequests.get(requestId);
-        if (!entry) throw new ToolError('request_id desconhecido (o formulário já foi respondido ou expirou).');
-        const wait = Math.min(900, Math.max(5, Number(waitSeconds) || 600)) * 1000;
-        const outcome = await Promise.race([
-            entry.promise.then(v => ({ v }), e => ({ e })),
-            new Promise(resolve => setTimeout(() => resolve(null), wait)),
-        ]);
-        if (!outcome) {
-            return text({ status: 'waiting', request_id: requestId,
-                message: 'O usuário ainda não respondeu. Chame vibecoding_result com este request_id para continuar esperando.' });
-        }
-        vibeRequests.delete(requestId);
-        if (outcome.e) throw new ToolError(outcome.e.message);
-        if (outcome.v.cancelled) return text({ status: 'cancelled', message: 'O usuário cancelou o formulário.' });
-        let result;
-        try {
-            result = await vibe.setup(outcome.v.answers, { agentTabId: entry.terminalTabId });
-        } catch (e) {
-            throw new ToolError(e.message);
-        }
-        return text({
-            status: 'ready',
-            ...result,
-            next_steps: `Entre na pasta (cd ${JSON.stringify(result.path)}) e construa o projeto. ${result.instructions} `
-                + 'Confira com screenshot/read_page na aba de prévia (browser_tab_id) e use notify ao terminar etapas.',
-        });
-    }
 
     /** Resolves tab_id (or the last/first browser tab when omitted). */
     function browserRow(tabId) {
@@ -452,22 +391,6 @@ function createMcpTools({
             split(left, right.id);
             return text(`Tela dividida: ${store.get(left).name} | ${right.name}`);
         },
-        async start_vibecoding({ project_name, description, kind, path: folder, terminal_tab_id, wait_seconds }) {
-            const terminalTabId = agentTerminal(terminal_tab_id);
-            const requestId = crypto.randomUUID();
-            let promise;
-            try {
-                promise = vibe.ask({ name: project_name, description, kind, path: folder });
-            } catch (e) {
-                throw new ToolError(e.message);
-            }
-            promise.catch(() => {}); // handled in awaitVibe
-            vibeRequests.set(requestId, { promise, terminalTabId });
-            return awaitVibe(requestId, wait_seconds);
-        },
-        vibecoding_result({ request_id, wait_seconds }) {
-            return awaitVibe(String(request_id || ''), wait_seconds);
-        },
     };
 }
 
@@ -480,7 +403,7 @@ function createMcpHandler(deps) {
         instructions: 'Ferramentas do MeuTerminal: abra páginas (open_url) para o usuário ver o '
             + 'resultado (beside=true divide a tela com o seu terminal; live_preview = Live Server de uma pasta), mostre pastas '
             + 'no gerenciador de arquivos (open_folder; list_drives mostra o Google Drive/rclone), confira com screenshot/read_page '
-            + 'e avise com notify (push com som no celular). Para começar um projeto novo com o usuário, use start_vibecoding. '
+            + 'e avise com notify (push com som no celular). '
             + 'A sua aba de terminal está em $MEUTERMINAL_TAB_ID: passe como terminal_tab_id.',
     });
 }

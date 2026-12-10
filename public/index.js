@@ -25,7 +25,6 @@ import { sessionIcon } from './ui/sessionSheet.js';
 import ConversationDrawer, { MENU_ICON } from './ui/conversationDrawer.js';
 import DesktopSidebar from './ui/desktopSidebar.js';
 import { openCommandPalette } from './ui/commandPalette.js';
-import VibeForm from './ui/vibeForm.js';
 import { autoEnhanceSelects } from './ui/select.js';
 import AgentLaunch from './ui/agentLaunch.js';
 import { isHandset, isIphonePortrait, isPhoneScreen } from './ui/device.js';
@@ -337,7 +336,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
         window.location.href = joinPath(section ? `admin#${section}` : 'admin');
     }
-    const vibeForm = new VibeForm();
     const agentLaunch = new AgentLaunch();
 
     // ---------- workspace ----------
@@ -385,11 +383,6 @@ document.addEventListener('DOMContentLoaded', async () => {
                     { label: 'Copiados recentemente', icon: 'history', run: () => openClipboardHistory(anchor()) },
                 ], { x, y, label: 'Terminal' });
             },
-            // Vibecoding form requested by an agent (MCP start_vibecoding), or answered elsewhere
-            onVibeForm: m => {
-                if (m.type === 'vibe-form') vibeForm.open({ defaults: m.defaults, requestId: m.requestId });
-                else vibeForm.closeRequest(m.requestId);
-            },
             // "Deseja usar o modo Claude Code UI?" (an agent was typed in a terminal)
             onAgentLaunch: m => {
                 if (m.type === 'agent-launch') agentLaunch.open(m);
@@ -398,7 +391,6 @@ document.addEventListener('DOMContentLoaded', async () => {
             onAction: action => {
                 if (action === 'fullscreen') toggleFullscreen();
                 else if (action === 'settings') openSettings();
-                else if (action === 'vibecode') vibeForm.open();
             },
         },
     });
@@ -534,7 +526,6 @@ document.addEventListener('DOMContentLoaded', async () => {
                 run: () => workspace.createNotes() }] : []),
             { label: 'Nova sessão com opções…', icon: 'terminal', run: () => workspace.openNewSessionPage({ advanced: true }) },
             { label: 'Nova conversa com agente', icon: 'bot', run: () => workspace.openAgentMenu(menuBtn) },
-            { label: 'Novo projeto (vibecoding)', icon: 'zap', run: () => vibeForm.open() },
             ...(workspace.activeId && !isPhoneScreen() ? [workspace.split && workspace.visiblePair()
                 ? { label: 'Desfazer divisão da tela', icon: 'panelLeft', run: () => workspace.clearSplit({ keep: workspace.activeId }) }
                 : { label: 'Dividir tela…', icon: 'panelLeft', run: () => workspace.openSplitMenu(workspace.activeId, { anchor: menuBtn }) }] : []),

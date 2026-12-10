@@ -33,9 +33,6 @@ const { createMcpHandler, createMcpTools, mcpToken } = require('./scripts/mcp-se
 const { registerRemote, REMOTE_PUBLIC_PATHS, REMOTE_CROSS_ORIGIN_PATHS } = require('./routes/remote');
 const { FileManager, FileError } = require('./scripts/file-manager');
 const { LiveServers } = require('./scripts/live-server');
-const { Vibe } = require('./scripts/vibe');
-const VibeStore = require('./scripts/vibe-store');
-const { VercelDeploy } = require('./scripts/vercel-deploy');
 const { PushNotifier } = require('./scripts/push');
 const { WhatsAppBot } = require('./scripts/whatsapp/bot');
 const QRCode = require('qrcode');
@@ -809,8 +806,8 @@ app.get(BASE_PATH + '/api/ports', async (req, res) => {
 const MCP_TOKEN = mcpToken(sessionStore);
 const MCP_URL = `http://127.0.0.1:${PORT}${BASE_PATH}/mcp`;
 
-// Agent UI gateway and vibecoding both need MCP_URL/MCP_TOKEN above, and the MCP handler just
-// below needs vibe - all three have to sit in this exact order.
+// The agent UI gateway needs MCP_URL/MCP_TOKEN above and the MCP handler just below needs the
+// gateway - they have to sit in this exact order.
 const AGENT_MEDIA_DIR = path.join(path.dirname(DB_PATH), 'agent-media');
 // Complementos: plugins do Claude Code que já vêm instalados (scripts/addons.js) e os serviços
 // Headroom/OmniRoute com as rotas do Claude Code (scripts/addon-services.js)
@@ -983,14 +980,6 @@ const agentLauncher = new AgentLauncher({
     defaultRoute: agent => (agent === 'claude' && terminalRoute() !== DEFAULT_ROUTE ? terminalRoute() : null),
     log: debugLog,
 });
-// Vibecoding: project form -> agent UI tab | live preview (split) + files tab, always the agent
-// UI (never a typed shell command).
-const vibe = new Vibe({
-    sessions, store: sessionStore, live, setLiveReload, home: files.home,
-    gateway: agentGateway, commandExists, vibeStore: new VibeStore(sessionStore.db),
-    deployer: new VercelDeploy({ token: process.env.VERCEL_TOKEN }), log: debugLog,
-});
-
 // Agente no WhatsApp (Configurações → WhatsApp): um grupo controla os agentes pela Evolution API
 const whatsappBot = new WhatsAppBot({
     gateway: agentGateway,
@@ -1007,7 +996,7 @@ whatsappBot.start();
 const mcpDeps = {
     sessions, store: sessionStore, browsers, files: FILES_ENABLED ? files : null,
     listPorts: exclude => listPorts([...exclude, ...live.ports]), normalizeUrl, port: Number(PORT),
-    live, vibe, setLiveReload, agentTerminal, notifier: () => notifier, whatsapp: () => whatsappBot,
+    live, setLiveReload, agentTerminal, notifier: () => notifier, whatsapp: () => whatsappBot,
 };
 const mcpHandler = createMcpHandler(mcpDeps);
 
@@ -2022,66 +2011,6 @@ app.put(BASE_PATH + '/api/files/favorites', filesRoute(async (req, res) => {
         ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(JSON.stringify(list));
     res.json(list);
 }));
-
-// ---------- Vibecoding (project form -> split agent UI | preview + files tab) ----------
-app.get(BASE_PATH + '/api/vibe/kinds', (req, res) => {
-    res.json({ kinds: vibe.kinds(), agents: vibe.agentOptions(), defaults: vibe.defaults(), vercelConfigured: vibe.deployer.configured });
-});
-
-// "Abrir projeto anterior": every vibecoding project created so far, newest first
-app.get(BASE_PATH + '/api/vibe/projects', (req, res) => {
-    res.json({ projects: vibe.list() });
-});
-
-// Is this tab part of a vibecoding project, and which agents have a section there already?
-// Backs the agent switcher - specific to vibecoding, not shown for a plain agent conversation.
-app.get(BASE_PATH + '/api/vibe/tab/:tabId', (req, res) => {
-    // null = aba de agente comum (não é projeto): 200, para não sujar o console a cada aba
-    res.json(vibe.projectForTab(req.params.tabId) || null);
-});
-
-// Started from the app menu: a new terminal runs the agent chosen in the form
-app.post(BASE_PATH + '/api/vibe', async (req, res) => {
-    try {
-        res.status(201).json(await vibe.setup(req.body || {}));
-    } catch (e) {
-        res.status(400).json({ error: e.message });
-    }
-});
-
-// Reopen a previous project, or switch which agent's UI tab is shown for an open one
-app.post(BASE_PATH + '/api/vibe/:id/open', async (req, res) => {
-    try {
-        res.json(await vibe.openProject(req.params.id, { agent: (req.body || {}).agent || null }));
-    } catch (e) {
-        res.status(400).json({ error: e.message });
-    }
-});
-
-// "Publicar": deploys the project to Vercel (production). Can take a few minutes.
-app.post(BASE_PATH + '/api/vibe/:id/publish', async (req, res) => {
-    try {
-        res.json(await vibe.publish(req.params.id));
-    } catch (e) {
-        res.status(400).json({ error: e.message });
-    }
-});
-
-// The form an agent asked for (MCP start_vibecoding) was answered or cancelled
-app.post(BASE_PATH + '/api/vibe/answer', (req, res) => {
-    const { requestId, cancelled, answers } = req.body || {};
-    if (!cancelled) {
-        try {
-            vibe.clean(answers || {});
-        } catch (e) {
-            return res.status(400).json({ error: e.message });
-        }
-    }
-    if (!vibe.answer(String(requestId || ''), cancelled ? { cancelled: true } : { answers })) {
-        return res.status(404).json({ error: 'Este formulário já foi respondido ou expirou.' });
-    }
-    res.json({ success: true });
-});
 
 // Which terminal the user is looking at (agents without MEUTERMINAL_TAB_ID open things beside it)
 app.post(BASE_PATH + '/api/focus', (req, res) => {
