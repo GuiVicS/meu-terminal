@@ -27,9 +27,11 @@ import { locateFile } from '../agent/locateFile.js';
 import { permissionTitle } from '../agent/permissionDoc.js';
 import { agentIconName, agentIdFromName } from '../ui/agent-logos.js';
 import { loaderHtml } from '../ui/loading.js';
+import { conversationKey, forgetConversationKey, unlockWithPassword, lockHeadersForSession, registerSessionConversation } from '../agent/conversations.js';
 
 const MAX_RECONNECT_ATTEMPTS = 8;
 const CLOSE_SESSION_GONE = 4404;
+const CLOSE_LOCKED = 4423; // conversa trancada com senha (o servidor manda agent-locked antes)
 // Começa a buscar as mensagens anteriores antes de chegar no topo: o bloco entra sem a pessoa ver o fim
 const OLDER_MARGIN = 1200;
 const basePath = () => (window.appConfig?.basePath || '').replace(/\/+$/, '');
@@ -49,11 +51,14 @@ const STATUS = {
 const ROUTE_LABELS = { direto: 'Direto', economia: 'Economia de tokens', omniroute: 'Outros modelos' };
 
 async function api(method, route, body) {
+    // Conversa trancada: as rotas da sessão levam a chave recebida ao acertar a senha
+    const sessionId = /^agent-sessions\/([^/?]+)/.exec(route)?.[1];
+    const headers = { ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(sessionId ? lockHeadersForSession(decodeURIComponent(sessionId)) : {}) };
     const response = await fetch(`${basePath()}/api/${route}`, {
         method,
         credentials: 'same-origin',
         cache: 'no-store',
-        headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+        headers,
         body: body !== undefined ? JSON.stringify(body) : undefined,
     });
     if (response.redirected && /\/login$/.test(new URL(response.url).pathname)) {
@@ -270,6 +275,8 @@ export default class AgentSession {
         this.logFade = attachEdgeFade(this.el.log, { overlay: false }); // tem as camadas dela (.ag-edge-top/bottom)
         this.watchOverlayHeights();
         watchEdgeBlur();
+        this.onRelock = e => this.relock(e.detail.agent, e.detail.acp);
+        window.addEventListener('conversation-relock', this.onRelock);
         this.probeEvery = setInterval(() => {
             if (document.visibilityState === 'visible') this.probeConnection();
         }, 30000);
@@ -366,6 +373,10 @@ export default class AgentSession {
         this.renderBanner();
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const query = new URLSearchParams({ session: this.id, since: String(this.lastSeq) });
+        // Conversa trancada já aberta com a senha nesta página: a chave vai junto
+        const conv = this.lockedInfo || (this.session?.acpSessionId ? { agent: this.session.agent, acpSessionId: this.session.acpSessionId } : null);
+        const key = conv ? conversationKey(conv.agent, conv.acpSessionId) : '';
+        if (key) query.set('unlock', key);
         const ws = new WebSocket(`${protocol}//${window.location.host}${basePath()}/?${query}`);
         this.ws = ws;
         const timeout = this.later(() => { if (ws.readyState !== WebSocket.OPEN) ws.close(); }, 8000);
@@ -382,7 +393,8 @@ export default class AgentSession {
             } catch {
                 return;
             }
-            if (m.type === 'agent-session') this.applySession(m.session);
+            if (m.type === 'agent-locked') this.showLocked(m, { hadKey: !!key });
+            else if (m.type === 'agent-session') this.applySession(m.session);
             else if (m.type === 'agent-event') this.applyEvent(m.event);
             else if (m.type === 'app-pong') clearTimeout(this.probeTimer);
             else if (m.type === 'agent-history') this.applyHistory(m);
@@ -403,6 +415,12 @@ export default class AgentSession {
             }
             if (event.code === CLOSE_SESSION_GONE) {
                 this.hooks.onRemoved(this);
+                return;
+            }
+            if (event.code === CLOSE_LOCKED) {
+                // Trancada: espera a senha (a tela de senha reconecta)
+                this.setState(STATE.CONNECTED);
+                this.renderBanner();
                 return;
             }
             if (this.reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
@@ -487,8 +505,87 @@ export default class AgentSession {
 
     // ---------- session & events ----------
 
+    // ---------- conversa trancada ----------
+
+    /** Conversa trancada: some o conteúdo e aparece o pedido de senha. */
+    showLocked(info, { hadKey = false } = {}) {
+        if (hadKey) forgetConversationKey(info.agent, info.acpSessionId); // a chave não vale mais (senha trocada)
+        this.lockedInfo = { agent: info.agent, acpSessionId: info.acpSessionId, title: info.title || null };
+        this.conversation.clear();
+        this.side.reset?.();
+        this.historyShown = false;
+        this.pendingHistory = null;
+        this.lastSeq = 0;
+        this.panel.classList.add('is-locked');
+        let box = this.panel.querySelector('.ag-locked');
+        if (!box) {
+            box = document.createElement('form');
+            box.className = 'ag-locked';
+            box.innerHTML = `<span class="ag-locked-ic">${icon('lock', 30)}</span>
+                <h3>Conversa trancada</h3>
+                <p class="ag-locked-sub"></p>
+                <input type="password" class="ag-locked-input" autocomplete="current-password" aria-label="Senha da conversa" placeholder="Senha" enterkeyhint="go">
+                <p class="ag-locked-error" role="alert"></p>
+                <button type="submit" class="btn btn-primary">${icon('lockOpen', 16)}<span>Abrir</span></button>`;
+            this.el.body.parentElement.insertBefore(box, this.el.body);
+            box.addEventListener('submit', async e => {
+                e.preventDefault();
+                const input = box.querySelector('input');
+                const btn = box.querySelector('button');
+                const err = box.querySelector('.ag-locked-error');
+                if (!input.value) {
+                    err.textContent = 'Digite a senha.';
+                    input.focus();
+                    return;
+                }
+                btn.disabled = true;
+                const problem = await unlockWithPassword(this.lockedInfo.agent, this.lockedInfo.acpSessionId, input.value);
+                btn.disabled = false;
+                if (problem) {
+                    err.textContent = problem;
+                    input.select();
+                    return;
+                }
+                input.value = '';
+                err.textContent = '';
+                this.unlockView();
+            });
+        }
+        box.querySelector('.ag-locked-sub').textContent = this.lockedInfo.title
+            ? `"${this.lockedInfo.title}" pede a senha para abrir.` : 'Digite a senha para ver e continuar esta conversa.';
+        box.hidden = false;
+        this.renderHead();
+        if (this.active && !window.matchMedia('(pointer: coarse)').matches) box.querySelector('input').focus({ preventScroll: true });
+        this.hooks.onInfo?.(this);
+    }
+
+    /** Senha certa: volta a mostrar a conversa (a chave já está guardada). */
+    unlockView() {
+        this.panel.classList.remove('is-locked');
+        this.renderHead();
+        const box = this.panel.querySelector('.ag-locked');
+        if (box) box.hidden = true;
+        this.reconnectAttempts = 0;
+        const ws = this.ws;
+        this.ws = null;
+        try { ws?.close(); } catch { /* já fechou */ }
+        this.connect();
+    }
+
+    /** "Trancar agora" (menu da conversa): esta aba também pede a senha. */
+    relock(agent, acp) {
+        const conv = this.lockedInfo || this.session;
+        const mine = conv && (conv.agent === agent) && ((conv.acpSessionId || '') === acp);
+        if (!mine) return;
+        const ws = this.ws;
+        this.ws = null;
+        try { ws?.close(); } catch { /* já fechou */ }
+        this.showLocked({ agent, acpSessionId: acp, title: this.lockedInfo?.title || null });
+    }
+
     applySession(session) {
         this.session = session;
+        if (session?.id && session.acpSessionId) registerSessionConversation(session.id, session.agent, session.acpSessionId);
         this.cwd = session.cwd;
         this.status = session.status;
         this.pending = new Map((session.pendingPermissions || []).map(p => [p.id, p.request]));
@@ -588,7 +685,8 @@ export default class AgentSession {
         const mark = log.querySelector(':scope > .ag-older');
         if (force && mark) mark.innerHTML = `<span class="cv-spin"></span> Carregando mensagens anteriores…`;
         try {
-            const res = await fetch(`${basePath()}/api/agent-sessions/${encodeURIComponent(this.session.id)}/older?before=${this.olderCursor}`);
+            const res = await fetch(`${basePath()}/api/agent-sessions/${encodeURIComponent(this.session.id)}/older?before=${this.olderCursor}`,
+                { headers: lockHeadersForSession(this.session.id) });
             if (!res.ok) throw new Error(String(res.status));
             const { events, firstTurn } = await res.json();
             if (this.disposed) return false;
@@ -708,7 +806,8 @@ export default class AgentSession {
             route.hidden = !(s && s.agent === 'claude');
             route.innerHTML = `${icon('swap', 14)} ${ROUTE_LABELS[(s && s.route) || 'direto'] || s.route}`;
         }
-        const st = STATUS[this.status] || { label: this.status, tone: '' };
+        const locked = this.panel.classList.contains('is-locked');
+        const st = locked ? { label: 'Trancada', tone: '' } : STATUS[this.status] || { label: this.status, tone: '' };
         this.el.status.textContent = st.label;
         this.el.status.dataset.tone = st.tone;
         const busy = this.status === 'thinking' || this.status === 'waiting_permission';
@@ -1072,6 +1171,7 @@ export default class AgentSession {
     /** Removes the view only; the agent keeps running on the server until the tab is closed. */
     dispose() {
         this.disposed = true;
+        window.removeEventListener('conversation-relock', this.onRelock);
         this.logResize?.disconnect();
         this.logFade?.destroy();
         clearInterval(this.probeEvery);

@@ -98,6 +98,81 @@ export function askText({ title, label, value = '', confirm = 'OK', placeholder 
     return done;
 }
 
+/**
+ * Pede senha(s). fields: [{ name, label, autocomplete }]; com confirm: true, um campo a mais para
+ * repetir o primeiro. check(values) roda ao confirmar e pode ser assíncrono: devolve uma mensagem
+ * (fica aberto e mostra o erro) ou nada (fecha). A senha não é cortada nem alterada.
+ * @returns {Promise<object|null>} os valores por name, ou null se cancelou
+ */
+export function askPassword({ title, message = '', fields, repeat = false, confirm = 'OK', minLength = 0, check }) {
+    const dialog = build(title);
+    const body = dialog.querySelector('.dialog-body');
+    const list = [...fields, ...(repeat ? [{ name: '__repeat', label: 'Repita a senha', autocomplete: 'new-password' }] : [])];
+    body.innerHTML = `${message ? '<p class="prompt-message"></p>' : ''}${list.map(() => `
+        <label class="field">
+            <span class="field-label"></span>
+            <input type="password" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done">
+        </label>`).join('')}
+        <p class="prompt-error" role="alert"></p>`;
+    if (message) body.querySelector('.prompt-message').textContent = message;
+    const inputs = [...body.querySelectorAll('input')];
+    list.forEach((f, i) => {
+        body.querySelectorAll('.field-label')[i].textContent = f.label;
+        inputs[i].name = f.name;
+        inputs[i].autocomplete = f.autocomplete || 'current-password';
+    });
+    actions(dialog, { confirm });
+    const error = body.querySelector('.prompt-error');
+    const submit = dialog.querySelector('[type="submit"]');
+    let busy = false;
+    let finishWith = null;
+    const done = run(dialog, {
+        onSubmit: () => {
+            if (busy) return undefined;
+            const values = Object.fromEntries(inputs.map(i => [i.name, i.value]));
+            const fail = (text, at = inputs[0]) => {
+                error.textContent = text;
+                at.focus();
+                at.select();
+            };
+            const empty = inputs.find(i => !i.value);
+            if (empty) return void fail('Preencha a senha.', empty);
+            const first = inputs.find(i => i.autocomplete === 'new-password');
+            if (first && minLength && first.value.length < minLength) return void fail(`A senha precisa ter pelo menos ${minLength} caracteres.`, first);
+            if (repeat && values.__repeat !== inputs[list.findIndex(f => f.autocomplete === 'new-password')]?.value) {
+                return void fail('As senhas não são iguais.', inputs.at(-1));
+            }
+            delete values.__repeat;
+            if (!check) return values;
+            busy = true;
+            submit.disabled = true;
+            Promise.resolve(check(values)).then(problem => {
+                busy = false;
+                submit.disabled = false;
+                if (problem) fail(problem);
+                else finishWith(values);
+            }, e => {
+                busy = false;
+                submit.disabled = false;
+                fail(e.message || String(e));
+            });
+            return undefined;
+        },
+    });
+    // run() fecha pelo valor devolvido; a verificação assíncrona fecha por aqui
+    finishWith = values => {
+        dialog.dispatchEvent(new CustomEvent('prompt-done', { detail: values }));
+    };
+    requestAnimationFrame(() => inputs[0].focus());
+    return new Promise(resolve => {
+        dialog.addEventListener('prompt-done', e => {
+            resolve(e.detail);
+            dialog.querySelector('[data-close]').click(); // fecha (o valor de run é ignorado)
+        });
+        done.then(v => resolve(v));
+    });
+}
+
 /** @returns {Promise<boolean>} */
 export function askConfirm({ title, message, confirm = 'Confirmar', danger = false, details = [] }) {
     const dialog = build(title);

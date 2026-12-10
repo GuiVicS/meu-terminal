@@ -5154,3 +5154,24 @@ svg.ft { flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke
 @media (prefers-reduced-motion: reduce) {
     .fm *, .fm *::before, .fm *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
 }
+
+/* =========================================================
+   Conversa trancada com senha (agentSession.js showLocked, conversationMenu.js)
+   ========================================================= */
+.conv-lock { display: inline-grid; place-items: center; flex-shrink: 0; color: var(--text-3); }
+.ag-locked {
+    flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+    padding: calc(var(--ag-head-h, 0px) + 32px) 24px calc(32px + var(--safe-bottom)); text-align: center; color: var(--text-2);
+}
+.ag-locked[hidden] { display: none; }
+.ag-locked-ic { display: grid; place-items: center; width: 76px; height: 76px; margin-bottom: 4px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); }
+.ag-locked h3 { margin: 0; font-size: 18px; font-weight: 650; color: var(--text); }
+.ag-locked-sub { max-width: 340px; margin: 0; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.ag-locked-input {
+    width: min(300px, 100%); height: 44px; margin-top: 8px; padding: 0 14px; border: 1px solid var(--border); border-radius: 12px;
+    background: var(--input-bg); color: var(--text); font: inherit; font-size: 16px; text-align: center; outline: none;
+}
+.ag-locked-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.ag-locked-error { min-height: 1.2em; margin: 0; font-size: 13px; color: var(--danger); }
+.ag-locked .btn { min-width: 160px; }
+.agent-panel.is-locked .ag-body, .is-locked > .ag-body, .is-locked .ag-banner { display: none; }

@@ -296,6 +296,7 @@ export default class ConversationDrawer {
             <li><button type="button" class="cv-row${r.current ? ' is-current' : ''}${r.unread ? ' is-unread' : ''}" data-id="${esc(r.key)}" ${r.current ? 'aria-current="true"' : ''}>
                 <span class="cv-row-icon">${r.working ? SPINNER_ICON : BUBBLE_ICON}</span>
                 <span class="cv-row-title">${esc(r.title || 'Sem título')}</span>
+                ${r.locked ? `<span class="conv-lock" aria-label="trancada com senha">${icon('lock', 14)}</span>` : ''}
                 ${r.unread || r.waiting ? `<span class="conv-unread${r.waiting ? ' is-waiting' : ''}" aria-label="${r.waiting ? 'esperando você' : 'não lida'}"></span>` : ''}
                 ${r.online ? '<span class="cv-online" aria-label="agente ligado"></span>' : ''}
             </button></li>`;
