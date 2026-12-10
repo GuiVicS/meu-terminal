@@ -200,7 +200,14 @@ export default class Composer {
     trackHeight() {
         const host = this.el.parentElement;
         if (host && typeof ResizeObserver !== 'undefined') {
-            this.resizeObserver = new ResizeObserver(() => host.style.setProperty('--ag-composer-h', `${this.el.offsetHeight}px`));
+            let width = 0;
+            this.resizeObserver = new ResizeObserver(() => {
+                host.style.setProperty('--ag-composer-h', `${this.el.offsetHeight}px`);
+                if (this.el.offsetWidth !== width) {
+                    width = this.el.offsetWidth;
+                    this.fitSelectors();
+                }
+            });
             this.resizeObserver.observe(this.el);
         }
     }
@@ -483,6 +490,31 @@ export default class Composer {
 
     // ---------- selectors ----------
 
+    /**
+     * PC: pasta, microfone e opções numa linha só. Se com os nomes ("Modo", "Esforço"...) não couber,
+     * ficam só os valores (o nome segue no title e no aria-label); nunca quebra em duas linhas.
+     */
+    fitSelectors() {
+        const box = this.ui.selectors;
+        if (!box || box.hidden || !box.isConnected || box.closest('.ag-sheet')) return;
+        box.classList.remove('compact', 'tight');
+        // Soma das larguras (scrollWidth não vê o que transborda para a esquerda com justify-content: flex-end)
+        const style = getComputedStyle(box);
+        const gap = parseFloat(style.columnGap) || 0;
+        const items = [...box.children].filter(el => el.offsetParent);
+        // A pasta encolhe sozinha (reticências) até 56 px: só o resto decide se os nomes cabem
+        const total = () => items.reduce((sum, el) => {
+            const w = el.getBoundingClientRect().width;
+            return sum + (el.classList.contains('ag-folder') ? Math.min(w, 56) : w);
+        }, 0) + gap * Math.max(0, items.length - 1);
+        const need = total();
+        const room = box.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
+        if (need <= room + 1) return;
+        // 1º aperto: some o nome das listas (o valor já diz o que é); 2º: some também o de Ligado/Desligado
+        box.classList.add('compact');
+        if (total() > room + 1) box.classList.add('tight');
+    }
+
     renderSelectors() {
         const caps = (this.session && this.session.capabilities) || {};
         const parts = [];
@@ -506,7 +538,9 @@ export default class Composer {
                     const html = list.map(o => `<option value="${esc(o.value)}"${o.value === option.currentValue ? ' selected' : ''}>${esc(o.name)}</option>`).join('');
                     return group ? `<optgroup label="${esc(group)}">${html}</optgroup>` : html;
                 }).join('');
-                parts.push(`<label class="ag-select" title="${esc(option.name)}"><span>${label}</span><em class="ag-select-name">${esc(option.name)}</em><select data-config="${esc(option.id)}" aria-label="${esc(option.name)}">${opts}</select></label>`);
+                // Ligado/Desligado sem o nome não diz nada: esse nome fica até o último aperto (fitSelectors)
+                const onOff = option.options.length === 2 && option.options.every(o => /^(ligad|desligad|on$|off$|sim$|não$)/i.test(String(o.name || '')));
+                parts.push(`<label class="ag-select${onOff ? ' on-off' : ''}${option.category === 'model' ? ' is-model' : ''}" title="${esc(option.name)}"><span>${label}</span><em class="ag-select-name">${esc(option.name)}</em><select data-config="${esc(option.id)}" aria-label="${esc(option.name)}">${opts}</select></label>`);
             }
         }
         // Pasta da conversa, à esquerda da linha (desktop)
@@ -522,6 +556,7 @@ export default class Composer {
         }
         this.ui.selectors.innerHTML = parts.join('');
         this.ui.selectors.hidden = !parts.length;
+        this.fitSelectors();
         // iPhone: the selectors live in the sheet; the button shows what's selected
         if (IPHONE) {
             this.ui.settingsBtn.hidden = !parts.length;

@@ -4534,10 +4534,19 @@ html, body { overflow-x: hidden; }
 /* Opções só de celular (vibração) somem no computador */
 @media (hover: hover) and (pointer: fine) { .touch-only { display: none !important; } }
 /* Seletores da caixa de mensagem no PC: o nome antes do valor ("Esforço Padrão", "Ultracode Desligado") */
-@media (min-width: 1100px) {
-    :root[data-desktop] .ag-selectors .ag-select { gap: 5px; }
-    :root[data-desktop] .ag-selectors .ag-select-name { display: inline; font-style: normal; font-size: 12px; color: var(--text-3); white-space: nowrap; }
-}
+/* Só quando a conversa é larga o bastante para tudo caber numa linha; senão ficam só os valores, sem quebrar */
+:root[data-desktop] .ag-selectors .ag-select { gap: 4px; }
+:root[data-desktop] .ag-selectors .ag-select-name { display: inline; font-style: normal; font-size: 12px; color: var(--text-3); white-space: nowrap; }
+:root[data-desktop] .ag-selectors.compact .ag-select:not(.on-off) .ag-select-name, :root[data-desktop] .ag-selectors.tight .ag-select-name { display: none; }
+/* Pasta, microfone e opções na mesma altura (antes o microfone centrava nas duas linhas e a pasta ficava em cima) */
+:root[data-desktop] .ag-composer .ag-mic { align-self: start; }
+:root[data-desktop] .ag-composer .ag-selectors { flex-wrap: nowrap; justify-content: flex-start; align-items: center; gap: 2px; min-width: 0; overflow: hidden; }
+:root[data-desktop] .ag-selectors .ag-select, :root[data-desktop] .ag-selectors .ag-toggle { flex-shrink: 0; padding: 0 4px; }
+:root[data-desktop] .ag-selectors.tight .ag-select.is-model { flex-shrink: 1; min-width: 60px; }
+:root[data-desktop] .ag-selectors .ag-select select { min-width: 0; max-width: 100%; text-overflow: ellipsis; }
+:root[data-desktop] .ag-selectors .ag-folder { flex-shrink: 1; min-width: 56px; max-width: none; }
+:root[data-desktop] .ag-selectors .ag-folder > svg { flex-shrink: 0; }
+:root[data-desktop] .ag-folder { height: 30px; }
 /* Galeria (+) aberta com uma aba ativa: a barra de abas subia para a camada 20 e ficava por cima
    do topo da galeria (que mora dentro da .workspace isolada). A galeria é tela cheia: a barra some
    enquanto ela está aberta; fechar (X) ou escolher um app traz a barra de volta. */
