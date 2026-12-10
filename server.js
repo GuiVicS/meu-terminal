@@ -49,6 +49,7 @@ const { CodexAccounts, OpenCodeAccounts, AgyAccounts } = require('./scripts/agen
 const { listOpenCodeModels } = require('./scripts/opencode-login');
 const { readTranscript, listOnDisk, transcriptStamp } = require('./scripts/agents/transcript');
 const { turnRange, compactEvents, sideSummary, STATE_ONLY } = require('./scripts/agents/history');
+const conversationLock = require('./scripts/agents/conversation-lock');
 const { ServiceManager, ROUTES, DEFAULT_ROUTE, RouteError, routeEnv, normalizeRoute } = require('./scripts/addon-services');
 const { OmniRouteBridge, ClaudeMemBridge, HeadroomBridge, BridgeError, DEFAULT_ON } = require('./scripts/addon-bridges');
 
@@ -1429,6 +1430,80 @@ app.delete(BASE_PATH + '/api/agent-accounts/:agent/:id', accountRoute(async (req
     res.json({ ok: true });
 }));
 
+// ---------- conversa trancada com senha (scripts/agents/conversation-lock.js) ----------
+// A tela manda a chave recebida ao acertar a senha neste cabeçalho (ou em ?unlock= no socket)
+const LOCK_HEADER = 'x-conversa-chave';
+const lockOf = (agent, acp) => agentGateway.store.getLock(agent, acp);
+const conversationOpen = (agent, acp, key) => conversationLock.keyValid(agent, acp, lockOf(agent, acp), key);
+const agentTabSockets = new Set(); // { ws, row, key }: fechados quando a conversa deles é trancada
+
+function lockedReply(res, agent, acp) {
+    return res.status(423).json({ error: 'Conversa trancada. Digite a senha para abrir.', locked: true, agent, acpSessionId: acp });
+}
+
+// Tudo o que mostra ou mexe numa conversa trancada pede a chave; desligar o agente, não
+app.use(BASE_PATH + '/api/agent-sessions/:id', (req, res, next) => {
+    const s = agentGateway.get(req.params.id);
+    if (!s || !s.acpSessionId || /^\/stop\/?$/.test(req.path)) return next();
+    if (conversationOpen(s.agent, s.acpSessionId, req.get(LOCK_HEADER))) return next();
+    return lockedReply(res, s.agent, s.acpSessionId);
+});
+
+/** Fecha quem está vendo a conversa sem chave válida (acabou de ser trancada ou a senha mudou). */
+function closeLockedViewers(agent, acp) {
+    for (const t of agentTabSockets) {
+        const s = agentGateway.get(t.row.url);
+        if (!s || s.agent !== agent || s.acpSessionId !== acp || conversationOpen(agent, acp, t.key)) continue;
+        try {
+            t.ws.send(JSON.stringify({ type: 'agent-locked', agent, acpSessionId: acp }));
+            t.ws.close(4423, 'locked');
+        } catch { /* já fechou */ }
+    }
+}
+
+function lockRoute(fn) {
+    return agentRoute(async (req, res) => {
+        const { agent, acp } = req.params;
+        const conv = agentGateway.store.getConversation(agent, acp);
+        if (!conv || conv.deleted_at) return res.status(404).json({ error: 'Conversa não encontrada.' });
+        try {
+            await fn(req, res, { agent, acp, conv, stored: conv.lock_hash || null });
+        } catch (e) {
+            if (e.status === 401 || e.status === 429) return res.status(e.status).json({ error: e.message });
+            throw e;
+        }
+        return undefined;
+    });
+}
+
+// Trancar ou trocar a senha (trocar pede a atual)
+app.post(BASE_PATH + '/api/conversations/:agent/:acp/lock', lockRoute(async (req, res, { agent, acp, stored }) => {
+    const { password, current } = req.body || {};
+    const bad = conversationLock.badPassword(password);
+    if (bad) return res.status(400).json({ error: bad });
+    if (stored) conversationLock.verifyOrThrow(agent, acp, stored, String(current || ''));
+    const hash = conversationLock.hashPassword(password);
+    agentGateway.store.setLock(agent, acp, hash);
+    closeLockedViewers(agent, acp);
+    // Quem trancou continua vendo: já recebe a chave nova
+    return res.json({ ok: true, locked: true, ...conversationLock.issueKey(agent, acp, hash) });
+}));
+
+// Abrir: senha certa -> chave temporária
+app.post(BASE_PATH + '/api/conversations/:agent/:acp/unlock', lockRoute(async (req, res, { agent, acp, stored }) => {
+    if (!stored) return res.json({ ok: true, locked: false });
+    conversationLock.verifyOrThrow(agent, acp, stored, String((req.body || {}).password || ''));
+    return res.json({ ok: true, locked: true, ...conversationLock.issueKey(agent, acp, stored) });
+}));
+
+// Tirar a senha (pede a atual)
+app.post(BASE_PATH + '/api/conversations/:agent/:acp/lock/remove', lockRoute(async (req, res, { agent, acp, stored }) => {
+    if (!stored) return res.json({ ok: true, locked: false });
+    conversationLock.verifyOrThrow(agent, acp, stored, String((req.body || {}).password || ''));
+    agentGateway.store.setLock(agent, acp, null);
+    return res.json({ ok: true, locked: false });
+}));
+
 app.post(BASE_PATH + '/api/agent-sessions/:id/account', agentRoute(async (req, res) => {
     const id = String(req.body?.account || '');
     const row = agentGateway.get(req.params.id);
@@ -1509,7 +1584,8 @@ app.get(BASE_PATH + '/api/agent-sessions', agentRoute(async (req, res) => {
     const agent = String(req.query.agent || '');
     res.json({
         sessions: agentGateway.list().filter(s => !agent || s.agent === agent).map(s => ({
-            id: s.id, agent: s.agent, title: s.title, cwd: s.cwd, status: s.status, route: s.route || null,
+            id: s.id, agent: s.agent, title: s.acpSessionId && lockOf(s.agent, s.acpSessionId) ? 'Conversa trancada' : s.title,
+            cwd: s.cwd, status: s.status, route: s.route || null,
             acpSessionId: s.acpSessionId || null, updatedAt: s.updatedAt,
         })),
         canDelete: canDeleteConversation(agent),
@@ -1535,7 +1611,7 @@ function refreshConversationIndex() {
 
 function historyRows(agent, cwd) {
     refreshConversationIndex();
-    return agentGateway.store.listConversations({ agent, cwd }).map(c => ({ sessionId: c.acp_session_id, cwd: c.cwd, title: c.title, updatedAt: c.updated_at }));
+    return agentGateway.store.listConversations({ agent, cwd }).map(c => ({ sessionId: c.acp_session_id, cwd: c.cwd, title: c.title, updatedAt: c.updated_at, locked: !!c.lock_hash }));
 }
 
 // Pastas recentes para o seletor da conversa nova (só as que ainda existem)
@@ -1554,8 +1630,9 @@ app.get(BASE_PATH + '/api/conversations', agentRoute(async (req, res) => {
     res.json({
         conversations: agentGateway.store.listConversations({ agent, cwd, archived: req.query.archived === '1' }).map(c => {
             const s = open.get(c.acp_session_id);
-            return { acpSessionId: c.acp_session_id, title: c.title, cwd: c.cwd, updatedAt: c.updated_at, origin: c.origin,
-                unread: !!c.unread, archived: !!c.archived_at,
+            const locked = !!c.lock_hash; // o título já vem escondido (store.listConversations)
+            return { acpSessionId: c.acp_session_id, title: c.title, cwd: c.cwd,
+                updatedAt: c.updated_at, origin: c.origin, unread: !!c.unread, archived: !!c.archived_at, locked,
                 sessionId: s?.id || null, status: s && s.status !== 'stopped' ? s.status : null };
         }),
     });
@@ -1566,6 +1643,9 @@ app.patch(BASE_PATH + '/api/conversations/:agent/:acp', agentRoute(async (req, r
     const { agent, acp } = req.params;
     if (!agentGateway.store.getConversation(agent, acp)) return res.status(404).json({ error: 'Conversa não encontrada.' });
     const { title, archived, unread } = req.body || {};
+    // Lida/não lida não mostra nada da conversa: vale sem a senha
+    const onlyUnread = title === undefined && archived === undefined;
+    if (!onlyUnread && !conversationOpen(agent, acp, req.get(LOCK_HEADER))) return lockedReply(res, agent, acp);
     if (typeof title === 'string') {
         const clean = title.trim().slice(0, 120);
         if (!clean) return res.status(400).json({ error: 'Nome vazio.' });
@@ -1588,6 +1668,7 @@ app.post(BASE_PATH + '/api/agent-sessions/:id/stop', agentRoute(async (req, res)
 // Apagar uma conversa do histórico do agente (vai para a lixeira); fecha se estiver aberta
 app.delete(BASE_PATH + '/api/agent-history/:agent/:acpId', agentRoute(async (req, res) => {
     const { agent, acpId } = req.params;
+    if (!conversationOpen(agent, acpId, req.get(LOCK_HEADER))) return lockedReply(res, agent, acpId);
     for (const s of agentGateway.list().filter(x => x.agent === agent && x.acpSessionId === acpId)) {
         await agentGateway.closeSession(s.id).catch(() => {});
     }
@@ -1799,17 +1880,28 @@ function watchTranscript(ws, row, send) {
     ws.on('close', () => clearInterval(timer));
 }
 
-function attachAgentTab(ws, row, since) {
-    sessions.sockets.add(ws);
+function attachAgentTab(ws, row, since, key = '') {
     const send = message => {
         if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(message));
     };
+    // Conversa trancada: nada do conteúdo sai sem a chave (a tela pede a senha e reconecta com ela)
+    const locked = agentGateway.get(row.url);
+    if (locked?.acpSessionId && !conversationOpen(locked.agent, locked.acpSessionId, key)) {
+        const conv = agentGateway.store.getConversation(locked.agent, locked.acpSessionId);
+        send({ type: 'agent-locked', agent: locked.agent, acpSessionId: locked.acpSessionId, title: conv?.custom_title || null });
+        ws.close(4423, 'locked');
+        return;
+    }
+    const tracked = { ws, row, key };
+    agentTabSockets.add(tracked);
+    sessions.sockets.add(ws);
     const onEvent = event => {
         if (event.sessionId === row.url) send({ type: 'agent-event', event });
     };
     agentGateway.on('event', onEvent);
     ws.on('close', () => {
         sessions.sockets.delete(ws);
+        agentTabSockets.delete(tracked);
         agentGateway.off('event', onEvent);
     });
     const session = agentGateway.get(row.url);
@@ -2582,7 +2674,7 @@ wss.on('connection', (ws, req) => {
                 visible: params.get('visible') !== '0',
             });
         } else if (row && row.status === 'open' && row.kind === 'agent') {
-            attachAgentTab(ws, row, Math.max(0, Number(params.get('since')) || 0));
+            attachAgentTab(ws, row, Math.max(0, Number(params.get('since')) || 0), String(params.get('unlock') || ''));
         } else if (row && row.status === 'open' && (row.kind === 'files' || row.kind === 'notes')) {
             // File and notes tabs use HTTP; the socket only carries notices (MCP open-tab, notes changed...)
             sessions.sockets.add(ws);

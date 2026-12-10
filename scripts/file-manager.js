@@ -59,6 +59,24 @@ function mimeOf(name) {
     return MIME[path.extname(name).slice(1).toLowerCase()] || 'application/octet-stream';
 }
 
+/** uid/gid -> nome, lido de /etc/passwd e /etc/group (uma vez; sem os arquivos, fica o número). */
+let idNames = null;
+function idName(kind, id) {
+    if (!idNames) {
+        idNames = { user: new Map(), group: new Map() };
+        for (const [k, file] of [['user', '/etc/passwd'], ['group', '/etc/group']]) {
+            try {
+                fs.readFileSync(file, 'utf8').split('\n').forEach(line => {
+                    const [name, , num] = line.split(':');
+                    if (name && num !== undefined) idNames[k].set(Number(num), name);
+                });
+            } catch { /* Windows, ou sem permissão */ }
+        }
+    }
+    if (id === undefined || id === null) return null;
+    return idNames[kind].get(id) || String(id);
+}
+
 function modeString(mode) {
     const chars = 'rwxrwxrwx';
     let out = '';
@@ -282,6 +300,15 @@ class FileManager {
                 throw fsError(e, target);
             }
             const entry = await this.entryLocal(target);
+            // Painel de detalhes e Propriedades: criação e dono (só no stat, a listagem fica leve)
+            try {
+                const st = await fsp.stat(target);
+                if (st.birthtimeMs > 0) entry.btime = Math.round(st.birthtimeMs);
+                if (process.platform !== 'win32') {
+                    entry.owner = idName('user', st.uid);
+                    entry.group = idName('group', st.gid);
+                }
+            } catch { /* link quebrado: fica sem */ }
             if (entry.link) {
                 try {
                     entry.linkTarget = await fsp.readlink(target);

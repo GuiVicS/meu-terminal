@@ -222,6 +222,7 @@ export default class DesktopSidebar {
         const row = r => `<li><button type="button" class="dk-row dk-conv${r.current ? ' is-current' : ''}${r.unread ? ' is-unread' : ''}" data-key="${esc(r.key)}" ${r.current ? 'aria-current="true"' : ''} title="${esc(r.title || '')}${r.cwd ? ` · ${esc(r.cwd)}` : ''}">
                 <span class="dk-conv-ic">${r.working ? '<span class="cv-spin" aria-label="trabalhando"></span>' : BUBBLE}</span>
                 <span class="dk-row-title">${esc(r.title || 'Sem título')}</span>
+                ${r.locked ? `<span class="conv-lock" aria-label="trancada com senha">${icon('lock', 13)}</span>` : ''}
                 ${r.unread || r.waiting ? `<span class="conv-unread${r.waiting ? ' is-waiting' : ''}" aria-label="${r.waiting ? 'esperando você' : 'não lida'}"></span>` : ''}
                 ${r.online ? '<span class="cv-online" aria-label="agente ligado"></span>' : `<span class="dk-when">${esc(when(r.at))}</span>`}
                 ${r.acp ? `<span class="dk-more" data-more aria-label="Mais ações" role="button">${icon('more', 15)}</span>` : ''}

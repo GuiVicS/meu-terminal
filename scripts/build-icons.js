@@ -131,6 +131,13 @@ const ICONS = {
     strikethrough: 'strikethrough',
     // Rota do Claude Code (menu do agente)
     swap: 'arrow-left-right',
+    // Arquivos (player de áudio) e trava de conversa
+    pause: 'pause',
+    lock: 'lock',
+    lockOpen: 'lock-open',
+    // Arquivos: marcar no modo seleção do celular
+    circle: 'circle',
+    circleCheck: 'circle-check',
 };
 
 const escapeAttr = value => String(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');

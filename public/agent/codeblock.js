@@ -142,6 +142,26 @@ export async function highlightIn(root) {
     }
 }
 
+/**
+ * Highlights a whole file (the explorer's viewer): language from the file name. Returns the HTML,
+ * or null when there is no grammar for it or it is too big (the caller shows plain text).
+ */
+export async function highlightFile(text, fileName) {
+    if (!text || text.length > MAX_HIGHLIGHT) return null;
+    const name = String(fileName || '').split(/[\\/]/).pop().toLowerCase();
+    const ext = name.includes('.') ? name.split('.').pop() : name;
+    const lang = ALIAS.get(ext) || EXT_LANG.get(ext) || (name === 'dockerfile' ? 'dockerfile' : name === 'makefile' ? 'makefile' : null)
+        || ({ htm: 'html', yml: 'yaml', mjs: 'javascript', cjs: 'javascript', jsx: 'jsx', tsx: 'tsx', sh: 'bash', zsh: 'bash', conf: 'ini', env: 'ini', svg: 'xml', vue: 'html' }[ext] || null);
+    if (!lang || !LANGS[lang]?.file) return null;
+    const hljs = await core();
+    if (!hljs || !await language(hljs, lang)) return null;
+    try {
+        return hljs.highlight(text, { language: LANGS[lang].file, ignoreIllegals: true }).value;
+    } catch {
+        return null;
+    }
+}
+
 // ---------- block state across re-renders (streaming re-renders the whole message) ----------
 
 /** What the user changed (wrap, expanded) per block index, to put back after a re-render. */

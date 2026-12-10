@@ -84,7 +84,9 @@ export function showMenu(items, { x = 0, y = 0, anchor = null, label = 'Menu', r
     // Position: under the anchor, or at the pointer; always kept inside the viewport
     const vw = window.visualViewport?.width || window.innerWidth;
     const vh = window.visualViewport?.height || window.innerHeight;
-    const rect = el.getBoundingClientRect();
+    // O tamanho de layout, não o da tela: a animação de entrada começa com o menu encolhido
+    // (scale), e medir com getBoundingClientRect deixava o menu passar da borda de baixo
+    const rect = { width: el.offsetWidth, height: el.offsetHeight };
     if (anchor) {
         const a = anchor.getBoundingClientRect();
         x = a.right - rect.width;

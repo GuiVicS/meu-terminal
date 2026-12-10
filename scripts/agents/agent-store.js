@@ -101,6 +101,8 @@ class AgentStore {
                 ALTER TABLE agent_conversations ADD COLUMN unread INTEGER NOT NULL DEFAULT 0;
             `);
         }
+        // lock_hash: conversa trancada com senha (scripts/agents/conversation-lock.js); null = aberta
+        if (!conv.has('lock_hash')) this.db.exec('ALTER TABLE agent_conversations ADD COLUMN lock_hash TEXT');
         if (!conv.has('has_messages')) {
             // has_messages: já houve mensagem (conversa aberta e nunca usada não entra na lista)
             // deleted_at: apagada pela pessoa (o índice do disco não traz de volta)
@@ -193,7 +195,8 @@ class AgentStore {
         const rows = cwd
             ? this.db.prepare(`SELECT * FROM agent_conversations WHERE ${where} AND cwd = ? ORDER BY updated_at DESC LIMIT ?`).all(agent, cwd, limit)
             : this.db.prepare(`SELECT * FROM agent_conversations WHERE ${where} ORDER BY updated_at DESC LIMIT ?`).all(agent, limit);
-        return rows.map(r => ({ ...r, title: r.custom_title || r.title }));
+        // Trancada: só o nome dado pela pessoa aparece (o título automático é a primeira mensagem)
+        return rows.map(r => ({ ...r, title: r.lock_hash ? (r.custom_title || 'Conversa trancada') : (r.custom_title || r.title) }));
     }
 
     /** Nome, arquivar, lida/não lida. Conversa conhecida só de nome (índice) também vale. */
@@ -205,6 +208,18 @@ class AgentStore {
         if (unread !== undefined) { set.push('unread = ?'); values.push(unread ? 1 : 0); }
         if (!set.length) return;
         this.db.prepare(`UPDATE agent_conversations SET ${set.join(', ')} WHERE agent = ? AND acp_session_id = ?`).run(...values, agent, acpSessionId);
+    }
+
+    /** Hash da senha da conversa (null = sem tranca). */
+    getLock(agent, acpSessionId) {
+        if (!agent || !acpSessionId) return null;
+        const row = this.db.prepare('SELECT lock_hash FROM agent_conversations WHERE agent = ? AND acp_session_id = ?').get(agent, acpSessionId);
+        return row?.lock_hash || null;
+    }
+
+    /** Põe, troca ou tira (null) a senha. */
+    setLock(agent, acpSessionId, hash) {
+        this.db.prepare('UPDATE agent_conversations SET lock_hash = ? WHERE agent = ? AND acp_session_id = ?').run(hash, agent, acpSessionId);
     }
 
     /** Sessões do app ligadas a uma conversa. */
