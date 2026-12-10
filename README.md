@@ -53,7 +53,6 @@ npm start
 | `MEUTERMINAL_PIN` | PIN, só quando não há email e senha |
 | `ALLOW_NO_LOGIN` | `true` permite subir sem login nenhum (sem ele, o app se recusa a subir desprotegido) |
 | `WEBHOOKS_ENABLED` | `true` liga a aba Webhooks em Configurações (padrão: desligada) |
-| `VERCEL_TOKEN` | Publicar projetos de vibecoding na Vercel com um clique |
 | `REMOTE_MCP_ENABLED` | `true` liga a Ponte com o Claude (padrão: desligada) |
 
 ## Ponte com o Claude

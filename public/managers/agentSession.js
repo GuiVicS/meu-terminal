@@ -146,7 +146,6 @@ export default class AgentSession {
                     <div class="ag-head-sub"><span class="ag-agent"></span> · <span class="ag-cwd mono"></span></div>
                 </div>
                 <span class="ag-status" role="status"></span>
-                <button type="button" class="btn btn-ghost btn-sm ag-publish" data-act="vibe-publish" aria-label="Publicar no Vercel" title="Publicar no Vercel" hidden>${icon('cloudUpload', 16)} <span class="ag-publish-label">Publicar</span></button>
                 <button type="button" class="btn btn-ghost btn-sm ag-route" data-act="route" aria-haspopup="menu" title="Rota do Claude Code" hidden></button>
                 <button type="button" class="icon-btn" data-act="history" aria-label="Conversas">${icon('history', 18)}</button>
                 <button type="button" class="icon-btn" data-act="terminal" aria-label="Abrir terminal nesta pasta">${icon('terminal', 18)}</button>
@@ -173,14 +172,12 @@ export default class AgentSession {
             banner: q('.ag-banner'), body: q('.ag-body'), log: q('.ag-log'), jump: q('.ag-jump'),
             pending: q('.ag-pending'), side: q('.ag-side'), panelBtn: q('[data-act="panel"]'),
             scrim: q('.ag-side-scrim'),
-            publishBtn: q('[data-act="vibe-publish"]'),
         };
         // On the iPhone the panel is a sheet: tapping outside closes it, like every other sheet
         this.el.scrim.addEventListener('click', () => {
             this.panelOpen = false;
             this.applyPanel();
         });
-        this.vibeProject = null; // set once checkVibeProject() resolves, if this tab belongs to one
         this.conversation = new Conversation(this.el.log, {
             cwd: () => this.cwd,
             onPermission: (permissionId, optionId) => this.answerPermission(permissionId, optionId),
@@ -189,7 +186,7 @@ export default class AgentSession {
         });
         this.composer = new Composer(q('.ag-composer'), {
             cwd: () => this.cwd,
-            canChangeFolder: () => !this.vibeProject,
+            canChangeFolder: () => true,
             onFolder: anchor => this.chooseFolder(anchor),
             onSend: msg => this.sendPrompt(msg),
             onCancel: () => this.action('cancel').catch(e => toast(e.message, { tone: 'error' })),
@@ -216,7 +213,6 @@ export default class AgentSession {
             else if (btn.dataset.act === 'files') this.hooks.openTab({ kind: 'files', url: 'local', cwd: this.cwd || undefined, afterId: this.id });
             else if (btn.dataset.act === 'history') this.openHistory(btn);
             else if (btn.dataset.act === 'route') this.openRouteMenu(btn);
-            else if (btn.dataset.act === 'vibe-publish') this.publishVibeProject();
         });
         this.el.banner.addEventListener('click', e => {
             if (e.target.closest('[data-resume]')) this.resume();
@@ -288,7 +284,6 @@ export default class AgentSession {
         this.applyPanel();
         this.renderHead();
         this.connect();
-        void this.checkVibeProject();
     }
 
     /** O agente desta aba, mesmo antes de a sessão chegar. */
@@ -301,39 +296,6 @@ export default class AgentSession {
 
     /** ⌘⇧C: copia a última resposta do agente. */
     lastAnswerText() { return this.conversation.lastAnswerText(); }
-
-    /** Only vibecoding tabs get "Publicar" - a plain agent conversation has no project. */
-    async checkVibeProject() {
-        try {
-            this.vibeProject = await api('GET', `vibe/tab/${encodeURIComponent(this.id)}`);
-            if (!this.vibeProject) return;
-            this.hooks.onPairChanged?.(); // celular: dá para puxar a prévia
-            this.el.publishBtn.hidden = !this.vibeProject.can_publish;
-        } catch {
-            this.vibeProject = null;
-        }
-    }
-
-    async publishVibeProject() {
-        if (!this.vibeProject) return;
-        const btn = this.el.publishBtn;
-        if (btn.classList.contains('loading')) return;
-        const label = btn.querySelector('.ag-publish-label');
-        btn.classList.add('loading');
-        btn.disabled = true;
-        label.textContent = 'Publicando…';
-        toast('Publicando no Vercel… pode levar alguns minutos.');
-        try {
-            const { url } = await api('POST', `vibe/${encodeURIComponent(this.vibeProject.id)}/publish`);
-            toast('Publicado no Vercel!', { action: { label: 'Abrir', run: () => window.open(url, '_blank', 'noopener') } });
-        } catch (e) {
-            toast(`Falha ao publicar: ${e.message}`, { tone: 'error', duration: 8000 });
-        } finally {
-            btn.classList.remove('loading');
-            btn.disabled = false;
-            label.textContent = 'Publicar';
-        }
-    }
 
     setActive(active) {
         this.active = active;
@@ -360,8 +322,7 @@ export default class AgentSession {
 
     /**
      * The header's actions as menu items, for the iPhone's contextual ⋮ menu (the header there
-     * only keeps the title and status). Same rules as the buttons: the vibecoding ones only
-     * exist in a vibecoding project. Popovers open anchored to `anchor` (the ⋮ button).
+     * only keeps the title and status). Popovers open anchored to `anchor` (the ⋮ button).
      */
     menuActions(anchor) {
         const route = this.session?.agent === 'claude'
@@ -371,8 +332,6 @@ export default class AgentSession {
             { label: 'Abrir terminal na pasta', icon: 'terminal', run: () => this.hooks.openTab({ cwd: this.cwd || undefined, afterId: this.id }) },
             { label: 'Abrir arquivos da pasta', icon: 'folder',
                 run: () => this.hooks.openTab({ kind: 'files', url: 'local', cwd: this.cwd || undefined, afterId: this.id }) },
-            ...(!this.el.publishBtn.hidden ? [{ label: this.el.publishBtn.textContent.trim() || 'Publicar', icon: 'cloudUpload',
-                disabled: this.el.publishBtn.disabled, run: () => this.publishVibeProject() }] : []),
             { label: 'Painel do agente', icon: 'panelLeft', checked: this.isPanelOpen(), run: () => this.togglePanel() },
         ];
     }
@@ -1042,8 +1001,8 @@ export default class AgentSession {
         // Loading a long conversation from the terminal takes a few seconds
         if (body.resumeAcpSessionId) toast(`Abrindo "${body.title || 'conversa'}"…`);
         // Na mesma aba (uma aba por agente; a anterior segue na lista lateral)
-        // Conversa nova: na pasta padrão, se houver (projeto de vibecoding fica sempre na pasta dele)
-        const cwd = (!body.resumeAcpSessionId && !this.vibeProject && this.settings.get('defaultCwd')) || this.cwd;
+        // Conversa nova: na pasta padrão, se houver
+        const cwd = (!body.resumeAcpSessionId && this.settings.get('defaultCwd')) || this.cwd;
         return api('POST', 'agent-sessions', { agent: this.session.agent, cwd, afterId: this.id, intoTab: this.id, ...body })
             .then(data => this.hooks.showTab?.(data.tab.id))
             .catch(e => toast(e.message, { tone: 'error' }));

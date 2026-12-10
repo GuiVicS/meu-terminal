@@ -96,7 +96,6 @@ export default class TerminalManager {
         this.newSessionPage = new NewSessionPage(workspace, {
             onCreate: opts => this.createFromPage(opts),
             onAgent: anchor => this.openAgentMenu(anchor),
-            onVibecode: () => this.events.onAction('vibecode'),
             onCancel: () => this.closeNewSessionPage(),
             onForget: index => this.forgetRecent(index),
         });
@@ -270,18 +269,12 @@ export default class TerminalManager {
         return s.a === this.activeId || s.b === this.activeId ? [s.a, s.b] : null;
     }
 
-    /** Celular: a aba que fica "ao lado" desta (conversa e prévia do vibecoding). */
+    /** Celular: a aba que fica "ao lado" desta (ex.: terminal e a página que o agente abriu ao lado). */
     pairOf(id) {
         const p = this.phonePair;
         if (p && this.sessions.has(p.a) && this.sessions.has(p.b)) {
             if (p.a === id) return { other: p.b, main: true };
             if (p.b === id) return { other: p.a, main: false };
-        }
-        const s = this.sessions.get(id);
-        const preview = s?.vibeProject?.browser_tab_id;
-        if (preview && this.sessions.has(preview)) return { other: preview, main: true };
-        for (const [other, o] of this.sessions) {
-            if (o.vibeProject?.browser_tab_id === id) return { other, main: false };
         }
         return null;
     }
@@ -410,7 +403,7 @@ export default class TerminalManager {
     /** Pairs two tabs (a = usually the terminal) and shows them. */
     setSplit(a, b, { focus = a, ratio } = {}) {
         if (!this.sessions.has(a) || !this.sessions.has(b) || a === b) return;
-        // Celular não divide (o vibecoding pede a divisão a todas as janelas): abre a principal, e a outra
+        // Celular não divide (o agente pede a divisão a todas as janelas): abre a principal, e a outra
         // fica a um gesto de distância
         if (isPhoneScreen()) {
             this.phonePair = { a, b };
@@ -1152,8 +1145,6 @@ export default class TerminalManager {
             await this.reconcile();
             if (m.b) this.setSplit(m.a, m.b, { focus: m.focus || m.a });
             else this.clearSplit({ keep: m.a });
-        } else if (m.type === 'vibe-form' || m.type === 'vibe-form-close') {
-            this.events.onVibeForm?.(m);
         } else if (m.type === 'agent-launch' || m.type === 'agent-launch-close') {
             this.events.onAgentLaunch?.(m);
         }

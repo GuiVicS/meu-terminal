@@ -129,7 +129,7 @@ const ICONS = {
     gripVertical: 'grip-vertical',
     image: 'image',
     strikethrough: 'strikethrough',
-    // Vibecoding: switch which agent's UI tab is shown for the open project
+    // Rota do Claude Code (menu do agente)
     swap: 'arrow-left-right',
 };
 

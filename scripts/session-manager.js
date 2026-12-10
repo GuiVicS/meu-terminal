@@ -263,7 +263,7 @@ class SessionManager {
             this.changed();
         });
         this.send(rt, { type: 'info', ...rt.info });
-        // A command queued before the shell existed (vibecoding: start the agent)
+        // A command queued before the shell existed (e.g. a command to start an agent)
         const queued = this.pendingInput.get(rt.id);
         if (queued) {
             this.pendingInput.delete(rt.id);

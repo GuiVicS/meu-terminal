@@ -512,7 +512,7 @@ export default class Composer {
         // Pasta da conversa, à esquerda da linha (desktop)
         const folder = String(this.opts.cwd?.() || '');
         if (folder) {
-            // Sempre dá para escolher; só o projeto de vibecoding fica preso à pasta dele
+            // Dá para escolher a pasta sempre que o dono da aba permitir
             const can = !!this.opts.canChangeFolder?.();
             const name = esc(folder.split('/').filter(Boolean).pop() || folder);
             const inner = `${icon('folder', 15)}<span>${name}</span>${can ? icon('chevronDown', 14) : ''}`;

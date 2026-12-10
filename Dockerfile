@@ -67,7 +67,7 @@ RUN UV_TOOL_DIR=/opt/uv-tools UV_TOOL_BIN_DIR=/usr/local/bin UV_PYTHON_PREFERENC
 # OmniRoute (gateway para outros provedores/modelos)
 RUN npm install -g --prefix /usr/local omniroute@3.8.52 && npm cache clean --force && omniroute --version
 
-# Vibecoding "Publicar": deploys the project with the Vercel CLI (needs VERCEL_TOKEN set by the user).
+# Vercel CLI for the agents (deploys from a terminal; login or VERCEL_TOKEN).
 RUN npm install -g --prefix /usr/local vercel && npm cache clean --force
 
 WORKDIR /app
