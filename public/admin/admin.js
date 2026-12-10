@@ -12,6 +12,7 @@ import { mountWebhooksSection } from './webhooks.js';
 import { mountRemoteSection } from './remote.js';
 import { mountAddonsSection } from './addons.js';
 import { mountIntegrationsSection } from './integrations.js';
+import { mountWhatsAppSection } from './whatsapp.js';
 import { icon } from '../ui/icons.js';
 import { toast } from '../ui/toast.js';
 
@@ -28,6 +29,7 @@ const NAV = [
     { slug: 'agentes', label: 'Agentes', icon: 'bot' },
     { slug: 'complementos', label: 'Complementos', icon: 'grid' },
     { slug: 'integracoes', label: 'Skills e MCPs', icon: 'plug' },
+    { slug: 'whatsapp', label: 'WhatsApp', icon: 'smartphone' },
 ];
 
 function basePath() {
@@ -272,6 +274,9 @@ async function main() {
 
     page.insertAdjacentHTML('beforeend', '<section class="settings-section rm-section" data-page="integracoes"></section>');
     mountIntegrationsSection(page.querySelector('[data-page="integracoes"]'));
+
+    page.insertAdjacentHTML('beforeend', '<section class="settings-section rm-section" data-page="whatsapp"></section>');
+    mountWhatsAppSection(page.querySelector('[data-page="whatsapp"]'));
 
     navList.addEventListener('click', e => {
         const a = e.target.closest('a[data-slug]');

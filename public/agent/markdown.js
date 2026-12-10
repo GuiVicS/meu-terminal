@@ -115,13 +115,13 @@ function codeBlock(info, body, closed) {
         meta.file ? `data-file="${esc(meta.file)}"` : '',
         closed ? 'data-closed' : '',
     ].filter(Boolean).join(' ');
-    return `<div class="md-code${long ? ' long' : ''}${closed ? '' : ' streaming'}" ${attrs}>`
+    return `<div class="md-code${long ? ' long' : ''}${closed ? '' : ' streaming'} wrap" ${attrs}>`
         + `<div class="md-code-head">`
         + `<span class="md-code-lang">${icon(meta.file ? 'fileCode' : 'codeXml', 14)}<span>${esc(meta.file || meta.label)}</span>${meta.file && meta.lang ? `<em>${esc(meta.label)}</em>` : ''}</span>`
         + (closed ? '' : '<span class="md-code-writing">escrevendo…</span>')
         + `<span class="md-code-actions">`
         + (closed && meta.lang === 'html' ? `<button type="button" class="md-code-btn md-code-run" data-code-act="run" aria-label="Executar em tela cheia" title="Executar em tela cheia">${icon('play', 14)}<span>Executar</span></button>` : '')
-        + `<button type="button" class="md-code-btn" data-code-act="wrap" aria-pressed="false" aria-label="Quebrar linhas" title="Quebrar linhas">${icon('wrapText', 14)}</button>`
+        + `<button type="button" class="md-code-btn" data-code-act="wrap" aria-pressed="true" aria-label="Quebrar linhas" title="Quebrar linhas">${icon('wrapText', 14)}</button>`
         + `<button type="button" class="md-code-btn" data-code-act="download" aria-label="Baixar" title="Baixar como arquivo">${icon('download', 14)}</button>`
         + `<button type="button" class="md-code-btn md-code-copy" data-code-act="copy" aria-label="Copiar código">${icon('copy', 14)}<span>Copiar</span></button>`
         + `</span></div>`

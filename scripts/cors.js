@@ -76,7 +76,8 @@ function getCorsOptions(baseUrl) {
   const allowedOrigins = setupOrigins(baseUrl);
   const corsOptions = {
     origin: allowedOrigins,
-    credentials: true,
+    // Credenciais só fazem sentido com origens fixas; com '*' o header é inútil e arriscado
+    credentials: allowedOrigins !== '*',
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization'],
   };

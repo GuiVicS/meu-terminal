@@ -130,6 +130,7 @@ const TOOLS = [
                 title: { type: 'string', description: 'Título da notificação (padrão: nome do projeto ou "MeuTerminal").' },
                 sound: { type: 'boolean', description: 'Tocar som (padrão: true).' },
                 push: { type: 'boolean', description: 'Enviar push para os aparelhos (padrão: true). false = só na tela do app.' },
+                whatsapp: { type: 'boolean', description: 'Enviar também para o grupo do WhatsApp, se estiver configurado (padrão: true).' },
             },
             required: ['message'],
         },
@@ -207,7 +208,7 @@ class ToolError extends Error {}
  */
 function createMcpTools({
     sessions, store, browsers, files, listPorts, normalizeUrl, port,
-    live, vibe, setLiveReload, agentTerminal, notifier,
+    live, vibe, setLiveReload, agentTerminal, notifier, whatsapp = null,
 }) {
     let lastBrowserTab = null;
     const vibeRequests = new Map(); // request_id -> { promise, terminalTabId, settled }
@@ -382,7 +383,7 @@ function createMcpTools({
         async list_ports() {
             return text(await listPorts([port]));
         },
-        async notify({ message, title, sound, push }) {
+        async notify({ message, title, sound, push, whatsapp: toWhatsApp }) {
             const msg = String(message || '').slice(0, 300);
             if (!msg) throw new ToolError('Mensagem vazia.');
             const heading = String(title || 'MeuTerminal').slice(0, 80);
@@ -399,7 +400,17 @@ function createMcpTools({
                     pushed = { error: e.message };
                 }
             }
-            const screens = sessions.sockets.size ? 'na tela do app' : 'nenhum app aberto';
+            // Grupo do WhatsApp (Configurações → WhatsApp), quando ligado
+            let wa = '';
+            const bot = whatsapp && whatsapp();
+            if (toWhatsApp !== false && bot && bot.config().notifyMcp) {
+                try {
+                    if (await bot.notify(msg, title ? heading : '')) wa = ' e no WhatsApp';
+                } catch (e) {
+                    wa = ` (WhatsApp falhou: ${e.message})`;
+                }
+            }
+            const screens = (sessions.sockets.size ? 'na tela do app' : 'nenhum app aberto') + wa;
             if (!pushed) return text(`Aviso mostrado (${screens}).`);
             if (pushed.error) return text(`Aviso mostrado (${screens}); push falhou: ${pushed.error}`);
             if (!pushed.devices) {

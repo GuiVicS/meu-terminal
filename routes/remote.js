@@ -40,6 +40,10 @@ const REMOTE_PUBLIC_PATHS = [
 const REMOTE_CROSS_ORIGIN_PATHS = ['/oauth/token', '/oauth/register', '/oauth/revoke', '/mcp/remote'];
 
 const CALLS_PER_MINUTE = 120;
+/** upload_link envia em partes: o Cloudflare (plano grátis) recusa corpos acima de 100 MB com 413. */
+const UPLOAD_CHUNK_BYTES = 48 * 1048576;
+const UPLOAD_CHUNK_MAX = 96 * 1048576;
+const UPLOAD_STALE_MS = 3 * 3600 * 1000;
 const MCP_INSTRUCTIONS = workdir => [
     'Este conector é o SERVIDOR do usuário (MeuTerminal): Linux com internet livre, os programas que ele instalou e disco que persiste entre conversas.',
     'Use-o como extensão do seu ambiente: o que você não consegue fazer aí (instalar pacotes, baixar arquivos/modelos, rodar Docker, guardar coisas) faça aqui.',
@@ -81,12 +85,23 @@ li{padding:12px 14px;border-radius:14px;background:#1F1F1F;font-size:14px;word-b
 const input=document.querySelector('input'),list=document.querySelector('ul');
 const fmt=n=>n<1048576?(n/1024).toFixed(0)+' KB':n<1073741824?(n/1048576).toFixed(1)+' MB':(n/1073741824).toFixed(2)+' GB';
 input.addEventListener('change',async()=>{for(const f of input.files){await send(f)}input.value=''});
-function send(f){return new Promise(done=>{const li=document.createElement('li');li.innerHTML='<b></b> · '+fmt(f.size)+'<div class="bar"><i></i></div><small></small>';
+// Em partes: o Cloudflare recusa (413) pedidos acima de 100 MB, então cada PUT leva no máximo CHUNK.
+const CHUNK=${UPLOAD_CHUNK_BYTES};
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const newId=()=>(self.crypto&&crypto.randomUUID)?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2,12);
+function put(blob,qs,onp){return new Promise((ok,fail)=>{const x=new XMLHttpRequest();x.open('PUT',location.pathname+qs);
+x.setRequestHeader('Content-Type','application/octet-stream');x.upload.onprogress=e=>{if(e.lengthComputable)onp(e.loaded)};
+x.onload=()=>{let r={};try{r=JSON.parse(x.responseText)}catch{}if(x.status<300||x.status===409)ok(r);else fail(Object.assign(new Error(r.error||('Erro '+x.status)),{status:x.status}))};
+x.onerror=()=>fail(new Error('Falha na conexão.'));x.send(blob)})}
+async function send(f){const li=document.createElement('li');li.innerHTML='<b></b> · '+fmt(f.size)+'<div class="bar"><i></i></div><small></small>';
 li.querySelector('b').textContent=f.name;list.prepend(li);const bar=li.querySelector('i'),note=li.querySelector('small');
-const x=new XMLHttpRequest();x.open('PUT',location.pathname+'?name='+encodeURIComponent(f.name));
-x.setRequestHeader('Content-Type','application/octet-stream');x.upload.onprogress=e=>{if(e.lengthComputable)bar.style.width=(e.loaded/e.total*100)+'%'};
-x.onload=()=>{let r={};try{r=JSON.parse(x.responseText)}catch{}if(x.status<300){bar.style.width='100%';note.className='ok';note.textContent='Enviado como '+r.name+' · sha256 '+r.sha256}else{note.className='err';note.textContent=r.error||('Erro '+x.status)}done()};
-x.onerror=()=>{note.className='err';note.textContent='Falha na conexão.';done()};x.send(f)})}
+const id=newId();let off=0,r={};
+try{for(;;){const end=Math.min(off+CHUNK,f.size),qs='?name='+encodeURIComponent(f.name)+'&id='+id+'&offset='+off+'&total='+f.size;
+for(let t=0;;t++){try{r=await put(f.slice(off,end),qs,n=>{bar.style.width=(f.size?(off+n)/f.size*100:100)+'%'});break}
+catch(e){if((e.status&&e.status<500&&e.status!==429)||t>=5)throw e;note.textContent='Conexão instável, tentando de novo…';await sleep(2000*(t+1))}}
+note.textContent='';if(r.done)break;off=Number(r.size)||0}
+bar.style.width='100%';note.className='ok';note.textContent='Enviado como '+r.name+' · sha256 '+r.sha256}
+catch(e){note.className='err';note.textContent=e.message}}
 </script></main></body></html>`;
 }
 
@@ -431,57 +446,129 @@ function registerRemote(app, ctx) {
         res.type('html').send(uploadPage({ maxBytes: link.maxBytes, expiresAt: link.expiresAt }));
     });
 
-    app.put(`${BP}/up/:token`, async (req, res) => {
-        const link = uploadLink(req.params.token);
-        if (!link) return res.status(404).json({ error: 'Link inválido ou expirado.' });
-        const declared = Number(req.headers['content-length'] || 0);
-        if (declared > link.maxBytes) return res.status(413).json({ error: `Grande demais (máximo ${Math.round(link.maxBytes / 1073741824 * 10) / 10} GB).` });
-        // espaço livre: nunca encher o disco (mínimo 2 GB sobrando)
-        try {
-            const st = await fs.promises.statfs(link.dir);
-            if (st.bavail * st.bsize - declared < 2 * 1073741824) return res.status(507).json({ error: 'Pouco espaço livre no servidor.' });
-        } catch { /* sem statfs: segue */ }
-        const raw = String(req.query.name || 'arquivo').normalize('NFC');
+    // Reserva um nome que não existe nem está sendo recebido: nunca sobrescreve ("nome (2).ext").
+    const reserveName = async (dir, rawName) => {
+        const raw = String(rawName || 'arquivo').normalize('NFC');
         const safe = path.basename(raw).replace(/[\u0000-\u001f\\/:*?"<>|]/g, '_').replace(/^\.+/, '_').slice(0, 200) || 'arquivo';
-        await fs.promises.mkdir(link.dir, { recursive: true });
-        // nunca sobrescreve: "nome (2).ext"
-        let name = safe;
-        for (let i = 2; fs.existsSync(path.join(link.dir, name)); i++) {
-            const ext = path.extname(safe);
-            name = `${path.basename(safe, ext)} (${i})${ext}`;
+        await fs.promises.mkdir(dir, { recursive: true });
+        const ext = path.extname(safe);
+        for (let i = 1; ; i++) {
+            const name = i === 1 ? safe : `${path.basename(safe, ext)} (${i})${ext}`;
+            const dest = path.join(dir, name);
+            if (fs.existsSync(dest)) continue;
+            try { await fs.promises.writeFile(`${dest}.parcial`, '', { flag: 'wx' }); } catch { continue; }
+            return { name, dest, partial: `${dest}.parcial` };
         }
-        const dest = path.join(link.dir, name);
-        const partial = `${dest}.parcial`;
-        const hash = crypto.createHash('sha256');
-        let size = 0;
-        let tooBig = false;
-        const out = fs.createWriteStream(partial, { flags: 'wx' });
+    };
+
+    const hasRoom = async (dir, bytes) => {
+        try {
+            const st = await fs.promises.statfs(dir);
+            return st.bavail * st.bsize - bytes >= 2 * 1073741824; // nunca encher o disco (2 GB sobrando)
+        } catch { return true; }
+    };
+
+    /** Escreve o corpo do pedido no fim de `file`; para se passar de `limit`. Devolve { ok, bytes, tooBig }. */
+    const appendBody = (req, file, limit, hash) => new Promise(resolve => {
+        const out = fs.createWriteStream(file, { flags: 'a' });
+        let bytes = 0, tooBig = false, settled = false;
+        const end = ok => { if (!settled) { settled = true; resolve({ ok: ok && !tooBig, bytes, tooBig }); } };
         req.on('data', chunk => {
-            size += chunk.length;
-            if (size > link.maxBytes && !tooBig) { tooBig = true; req.unpipe(out); out.destroy(); req.destroy(); return; }
+            bytes += chunk.length;
+            if (bytes > limit) { if (!tooBig) { tooBig = true; req.unpipe(out); out.destroy(); req.destroy(); } return; }
             hash.update(chunk);
         });
+        req.on('aborted', () => { out.destroy(); end(false); });
+        out.on('finish', () => end(true));
+        out.on('error', () => end(false));
+        out.on('close', () => end(out.writableFinished));
         req.pipe(out);
-        const done = await new Promise(resolve => {
-            out.on('finish', () => resolve(true));
-            out.on('error', () => resolve(false));
-            out.on('close', () => resolve(!tooBig && out.writableFinished));
-            req.on('aborted', () => resolve(false));
-        });
-        if (!done || tooBig) {
-            await fs.promises.rm(partial, { force: true });
-            if (!res.headersSent) res.status(tooBig ? 413 : 400).json({ error: tooBig ? 'Grande demais.' : 'O envio foi interrompido.' });
-            return;
-        }
+    });
+
+    const finishUpload = async (link, { name, dest, partial }, size, sha256) => {
         await fs.promises.rename(partial, dest);
         if (!exec.sameUser) { try { await fs.promises.chown(dest, exec.user.uid, exec.user.gid); } catch { /* ignore */ } }
-        const entry = { name, path: dest, size, sha256: hash.digest('hex'), at: new Date().toISOString() };
+        const entry = { name, path: dest, size, sha256, at: new Date().toISOString() };
         link.received.push(entry);
         try {
             await fs.promises.appendFile(path.join(link.dir, 'manifest.txt'), `${entry.at}\t${entry.size}\t${entry.sha256}\t${entry.name}\n`);
         } catch { /* manifest é extra */ }
         ctx.log?.(`Ponte: recebido por upload_link ${dest} (${size} bytes)`);
-        res.json({ name, size, sha256: entry.sha256 });
+        return entry;
+    };
+
+    // Envios em partes em andamento: id -> { token, name, dest, partial, size, total, hash, busy, touched }
+    const chunked = new Map();
+    setInterval(() => {
+        const now = Date.now();
+        for (const [id, st] of chunked) {
+            if (!st.busy && (now - st.touched > UPLOAD_STALE_MS || !uploadLink(st.token))) {
+                chunked.delete(id);
+                fs.promises.rm(st.partial, { force: true }).catch(() => {});
+            }
+        }
+    }, 10 * 60 * 1000).unref();
+
+    const tooBigMsg = link => `Grande demais (máximo ${Math.round(link.maxBytes / 1073741824 * 10) / 10} GB).`;
+
+    app.put(`${BP}/up/:token`, async (req, res) => {
+        const link = uploadLink(req.params.token);
+        if (!link) return res.status(404).json({ error: 'Link inválido ou expirado.' });
+        const declared = Number(req.headers['content-length'] || 0);
+
+        // ----- em partes: ?id=&offset=&total= (a página usa sempre este) -----
+        if (req.query.id !== undefined) {
+            const id = String(req.query.id);
+            const offset = Number(req.query.offset), total = Number(req.query.total);
+            if (!/^[\w-]{8,64}$/.test(id) || !Number.isSafeInteger(offset) || !Number.isSafeInteger(total) || offset < 0 || total < 0 || offset > total) {
+                return res.status(400).json({ error: 'Pedido inválido.' });
+            }
+            if (total > link.maxBytes) return res.status(413).json({ error: tooBigMsg(link) });
+            if (declared > UPLOAD_CHUNK_MAX) return res.status(413).json({ error: 'Parte grande demais.' });
+            let st = chunked.get(id);
+            if (st && (st.token !== req.params.token || st.total !== total)) return res.status(400).json({ error: 'Pedido inválido.' });
+            if (!st) {
+                if (offset !== 0) return res.status(409).json({ size: 0, error: 'Envio não encontrado; recomeçando.' });
+                if (!(await hasRoom(link.dir, total).catch(() => true))) return res.status(507).json({ error: 'Pouco espaço livre no servidor.' });
+                if (chunked.has(id)) return res.status(429).json({ error: 'Ocupado.' }); // corrida com uma nova tentativa
+                const slot = await reserveName(link.dir, req.query.name);
+                st = { token: req.params.token, ...slot, size: 0, total, hash: crypto.createHash('sha256'), busy: false, touched: Date.now() };
+                chunked.set(id, st);
+            }
+            if (st.busy) return res.status(429).json({ error: 'Ocupado.' });
+            if (offset !== st.size) return res.status(409).json({ size: st.size });
+            st.busy = true;
+            const hash = st.hash.copy(); // só vale se a parte chegar inteira
+            const r = await appendBody(req, st.partial, st.total - st.size, hash);
+            st.touched = Date.now();
+            if (!r.ok) {
+                try { await fs.promises.truncate(st.partial, st.size); } catch { /* ignore */ }
+                st.busy = false;
+                if (!res.headersSent) res.status(r.tooBig ? 413 : 400).json({ error: r.tooBig ? 'Grande demais.' : 'O envio foi interrompido.' });
+                return;
+            }
+            st.size += r.bytes;
+            st.hash = hash;
+            st.busy = false;
+            if (st.size < st.total) return res.json({ size: st.size });
+            chunked.delete(id);
+            const entry = await finishUpload(link, st, st.size, st.hash.digest('hex'));
+            return res.json({ done: true, name: entry.name, size: entry.size, sha256: entry.sha256 });
+        }
+
+        // ----- de uma vez (curl/scripts; via Cloudflare só até 100 MB) -----
+        if (declared > link.maxBytes) return res.status(413).json({ error: tooBigMsg(link) });
+        if (!(await hasRoom(link.dir, declared).catch(() => true))) return res.status(507).json({ error: 'Pouco espaço livre no servidor.' });
+        const slot = await reserveName(link.dir, req.query.name);
+        const hash = crypto.createHash('sha256');
+        const r = await appendBody(req, slot.partial, link.maxBytes, hash);
+        if (!r.ok) {
+            await fs.promises.rm(slot.partial, { force: true });
+            if (!res.headersSent) res.status(r.tooBig ? 413 : 400).json({ error: r.tooBig ? 'Grande demais.' : 'O envio foi interrompido.' });
+            return;
+        }
+        const entry = await finishUpload(link, slot, r.bytes, hash.digest('hex'));
+        res.json({ name: entry.name, size: entry.size, sha256: entry.sha256 });
     });
 
     // ---------- /admin API (behind the normal login) ----------

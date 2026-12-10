@@ -47,5 +47,7 @@ export function haptic(kind = 'light') {
 
 /** O aparelho tem algum feedback tátil? (para a tela de permissões) */
 export function hapticsSupported() {
-    return typeof navigator.vibrate === 'function' || isIOS();
+    // Só faz sentido em tela de toque: o Chrome do PC tem navigator.vibrate, mas não vibra nada
+    const touch = navigator.maxTouchPoints > 0 && window.matchMedia('(pointer: coarse)').matches;
+    return touch && (typeof navigator.vibrate === 'function' || isIOS());
 }

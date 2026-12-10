@@ -452,7 +452,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const openPalette = () => openCommandPalette(() => {
         const actions = [
             { group: 'Ações', label: 'Nova conversa', icon: 'plus', hint: mac ? '⌘⇧O' : 'Ctrl+Alt+J', run: () => sidebar.newConversation() },
-            { group: 'Ações', label: 'Ajustes', icon: 'settings', run: () => openSettings() },
+            { group: 'Ações', label: 'Configurações', icon: 'settings', run: () => openSettings() },
             { group: 'Ações', label: 'Mostrar/recolher a barra lateral', icon: 'panelLeft', hint: mac ? '⌘B' : 'Ctrl+Alt+L', run: () => sidebar.toggle() },
             { group: 'Ações', label: 'Atalhos de teclado', icon: 'keyboard', run: () => shortcutsDialog.open() },
         ];
@@ -492,7 +492,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         fetch(joinPath('logout'), { method: 'POST', credentials: 'same-origin' })
             .then(response => response.json())
             .then(data => {
-                if (data.success) window.location.href = joinPath('login');
+                if (data.success) {
+                    // O histórico de copiados é deste aparelho: não fica para quem usar depois
+                    try { localStorage.removeItem('meuterminal-clipboard'); } catch { /* sem storage */ }
+                    window.location.href = joinPath('login');
+                }
             })
             .catch(error => {
                 console.error('Logout failed:', error);

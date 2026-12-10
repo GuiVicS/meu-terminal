@@ -6,6 +6,7 @@
  * the app plus the current device clipboard, read when the list is opened.
  */
 import StorageManager from './storage.js';
+import { maskSecrets } from '../agent/risk.js';
 
 const MAX_ITEMS = 20;
 const MAX_LENGTH = 10000;
@@ -13,7 +14,7 @@ const MAX_LENGTH = 10000;
 export default class ClipboardHistory {
     constructor() {
         this.storage = new StorageManager('meuterminal-');
-        this.items = this.storage.get('clipboard', []);
+        this.items = this.storage.get('clipboard', []).filter(i => i && maskSecrets(i.text) === i.text);
     }
 
     /** Adds text to the top of the history (moves it up if it was already there). */
@@ -21,6 +22,8 @@ export default class ClipboardHistory {
         if (typeof text !== 'string') return;
         const value = text.slice(0, MAX_LENGTH);
         if (!value.trim()) return;
+        // Senhas, tokens e chaves não ficam guardados no aparelho (o resto do histórico continua)
+        if (maskSecrets(value) !== value) return;
         this.items = [{ text: value, at: Date.now() }, ...this.items.filter(i => i.text !== value)]
             .slice(0, MAX_ITEMS);
         this.save();

@@ -33,7 +33,6 @@ function generateAssetManifest() {
 }
 
 function generatePWAManifest(siteTitle) {
-  generateAssetManifest(); // fetched later in service-worker
 
   const pwaManifest = {
     name: siteTitle,

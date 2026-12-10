@@ -37,6 +37,7 @@ const { Vibe } = require('./scripts/vibe');
 const VibeStore = require('./scripts/vibe-store');
 const { VercelDeploy } = require('./scripts/vercel-deploy');
 const { PushNotifier } = require('./scripts/push');
+const { WhatsAppBot } = require('./scripts/whatsapp/bot');
 const QRCode = require('qrcode');
 const AgentStore = require('./scripts/agents/agent-store');
 const { AgentGateway, GatewayError } = require('./scripts/agents/gateway');
@@ -203,6 +204,21 @@ function requireReauth(req, res) {
 
 // Security middleware
 app.set('trust proxy', 1);
+app.disable('x-powered-by');
+// Headers de segurança em toda resposta. Sem CSP completa (o app usa estilos e scripts inline),
+// mas nenhuma página pode ser embutida por outro site (clickjacking num terminal com root).
+app.use((req, res, next) => {
+    res.set({
+        'X-Content-Type-Options': 'nosniff',
+        'X-Frame-Options': 'SAMEORIGIN',
+        'Content-Security-Policy': "frame-ancestors 'self'",
+        'Referrer-Policy': 'same-origin',
+        'Permissions-Policy': 'camera=(), geolocation=(), payment=(), usb=(), microphone=(self), clipboard-read=(self), clipboard-write=(self)',
+        'Cross-Origin-Opener-Policy': 'same-origin-allow-popups',
+    });
+    if (req.secure) res.set('Strict-Transport-Security', 'max-age=15552000');
+    next();
+});
 app.use(cors(getCorsOptions(BASE_URL)));
 // File editor saves text through JSON (5 MB); agent prompts carry base64 images (up to 40 MB)
 const jsonSmall = express.json({ limit: '5mb' });
@@ -309,7 +325,6 @@ app.use(BASE_PATH, (req, res, next) => {
         '/fonts/',
         '/styles.css',
         '/manifest.json',
-        '/asset-manifest.json',
         '/notas/manifest.json',
         // The browser fetches the worker script on its own to check for updates; if that
         // hits the login redirect the update fails silently and the PWA stays on old code.
@@ -341,8 +356,10 @@ app.use(BASE_PATH, (req, res, next) => {
 });
 
 // Routes start here...
+// Páginas do app (com login): nunca guardadas por CDN, proxy ou navegador
+const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
 app.get(BASE_PATH + '/', (req, res) => {
-    res.sendFile(path.join(__dirname, 'public', 'index.html'));
+    res.sendFile(path.join(__dirname, 'public', 'index.html'), noStore);
 });
 
 // Step-by-step guide: turning on the authenticator app (2FA)
@@ -353,7 +370,7 @@ app.get(BASE_PATH + '/guia', (req, res) => {
 // Admin page (settings as a full page instead of the popup; opens in its own tab).
 // Not in publicPaths, so it goes through the same login as everything else.
 app.get(BASE_PATH + '/admin', (req, res) => {
-    res.sendFile(path.join(__dirname, 'public', 'admin', 'index.html'));
+    res.sendFile(path.join(__dirname, 'public', 'admin', 'index.html'), noStore);
 });
 
 // Standalone notes-only app: its own page, its own installable PWA (manifest.json below, own icon),
@@ -363,7 +380,7 @@ app.get(BASE_PATH + '/admin', (req, res) => {
 // Registered here (before express.static below) because public/notas/ is a real directory - static
 // would otherwise 301-redirect /notas to /notas/ on its own before this ever ran.
 app.get(BASE_PATH + '/notas', (req, res) => {
-    res.sendFile(path.join(__dirname, 'public', 'notas', 'index.html'));
+    res.sendFile(path.join(__dirname, 'public', 'notas', 'index.html'), noStore);
 });
 app.get(BASE_PATH + '/notas/manifest.json', (req, res) => {
     res.sendFile(path.join(ASSETS_DIR, 'notes-manifest.json'), { headers: { 'Cache-Control': 'no-cache' } });
@@ -408,9 +425,6 @@ const revalidateAppCode = res => {
 app.use(BASE_PATH + '/', express.static(path.join(PUBLIC_DIR), { setHeaders: revalidateAppCode }));
 app.get(BASE_PATH + "/manifest.json", (req, res) => {
     res.sendFile(path.join(ASSETS_DIR, "manifest.json"), { headers: { "Cache-Control": "no-cache" } });
-});
-app.get(BASE_PATH + "/asset-manifest.json", (req, res) => {
-    res.sendFile(path.join(ASSETS_DIR, "asset-manifest.json"), { headers: { "Cache-Control": "no-cache" } });
 });
 // Serve font files
 app.use('/fonts', express.static(path.join(PUBLIC_DIR, 'fonts')));
@@ -977,10 +991,23 @@ const vibe = new Vibe({
     deployer: new VercelDeploy({ token: process.env.VERCEL_TOKEN }), log: debugLog,
 });
 
+// Agente no WhatsApp (Configurações → WhatsApp): um grupo controla os agentes pela Evolution API
+const whatsappBot = new WhatsAppBot({
+    gateway: agentGateway,
+    accounts: agentAccounts,
+    meta: { get: key => sessionStore.getMeta(key), set: (key, value) => sessionStore.setMeta(key, value) },
+    dataDir: path.join(HOME_DIR, '.meuterminal', 'whatsapp'),
+    home: HOME_DIR,
+    // Python com faster-whisper, pypdf, python-docx, openpyxl e python-pptx (transcrição e documentos)
+    pythonCandidates: [process.env.MT_WA_PYTHON, path.join(HOME_DIR, 'claude', 'venvs', 'whisper', 'bin', 'python')].filter(Boolean),
+    log: (...a) => console.log(...a),
+});
+whatsappBot.start();
+
 const mcpDeps = {
     sessions, store: sessionStore, browsers, files: FILES_ENABLED ? files : null,
     listPorts: exclude => listPorts([...exclude, ...live.ports]), normalizeUrl, port: Number(PORT),
-    live, vibe, setLiveReload, agentTerminal, notifier: () => notifier,
+    live, vibe, setLiveReload, agentTerminal, notifier: () => notifier, whatsapp: () => whatsappBot,
 };
 const mcpHandler = createMcpHandler(mcpDeps);
 
@@ -1364,6 +1391,21 @@ app.delete(BASE_PATH + '/api/integrations/mcp/:name', integrationRoute(async (re
 app.post(BASE_PATH + '/api/integrations/skills/install', integrationRoute(async (req, res) => res.json(await integrations.installSkill(req.body?.path))));
 app.post(BASE_PATH + '/api/integrations/skills/:name/spread', integrationRoute(async (req, res) => res.json(await integrations.spreadSkill(req.params.name))));
 app.delete(BASE_PATH + '/api/integrations/skills/:name', integrationRoute(async (req, res) => res.json(await integrations.removeSkill(req.params.name))));
+
+// Agente no WhatsApp: conector da Evolution (endereço, chave, instância, grupo) e teste
+app.get(BASE_PATH + '/api/whatsapp', accountRoute(async (req, res) => res.json(whatsappBot.publicConfig())));
+app.put(BASE_PATH + '/api/whatsapp', accountRoute(async (req, res) => res.json(whatsappBot.updateConfig(req.body || {}))));
+// Grupos da instância (com os valores do formulário, mesmo antes de salvar)
+app.post(BASE_PATH + '/api/whatsapp/groups', accountRoute(async (req, res) => res.json(await whatsappBot.client(req.body || {}).groups())));
+app.post(BASE_PATH + '/api/whatsapp/test', accountRoute(async (req, res) => {
+    const client = whatsappBot.client(req.body || {});
+    const state = await client.connectionState();
+    const connection = state?.instance?.state || 'desconhecido';
+    whatsappBot.status.connection = connection;
+    let sent = false;
+    if (req.body?.send && whatsappBot.config().groupId) sent = !!(await whatsappBot.reply('👋 Conexão com o MeuTerminal ok. Mande *-help* para ver os comandos.'));
+    res.json({ connection, sent });
+}));
 
 app.get(BASE_PATH + '/api/agent-accounts', accountRoute(async (req, res) => {
     const agent = String(req.query.agent || '');
