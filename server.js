@@ -204,6 +204,21 @@ function requireReauth(req, res) {
 
 // Security middleware
 app.set('trust proxy', 1);
+app.disable('x-powered-by');
+// Headers de segurança em toda resposta. Sem CSP completa (o app usa estilos e scripts inline),
+// mas nenhuma página pode ser embutida por outro site (clickjacking num terminal com root).
+app.use((req, res, next) => {
+    res.set({
+        'X-Content-Type-Options': 'nosniff',
+        'X-Frame-Options': 'SAMEORIGIN',
+        'Content-Security-Policy': "frame-ancestors 'self'",
+        'Referrer-Policy': 'same-origin',
+        'Permissions-Policy': 'camera=(), geolocation=(), payment=(), usb=(), microphone=(self), clipboard-read=(self), clipboard-write=(self)',
+        'Cross-Origin-Opener-Policy': 'same-origin-allow-popups',
+    });
+    if (req.secure) res.set('Strict-Transport-Security', 'max-age=15552000');
+    next();
+});
 app.use(cors(getCorsOptions(BASE_URL)));
 // File editor saves text through JSON (5 MB); agent prompts carry base64 images (up to 40 MB)
 const jsonSmall = express.json({ limit: '5mb' });
@@ -310,7 +325,6 @@ app.use(BASE_PATH, (req, res, next) => {
         '/fonts/',
         '/styles.css',
         '/manifest.json',
-        '/asset-manifest.json',
         '/notas/manifest.json',
         // The browser fetches the worker script on its own to check for updates; if that
         // hits the login redirect the update fails silently and the PWA stays on old code.
@@ -342,8 +356,10 @@ app.use(BASE_PATH, (req, res, next) => {
 });
 
 // Routes start here...
+// Páginas do app (com login): nunca guardadas por CDN, proxy ou navegador
+const noStore = { headers: { 'Cache-Control': 'private, no-store' } };
 app.get(BASE_PATH + '/', (req, res) => {
-    res.sendFile(path.join(__dirname, 'public', 'index.html'));
+    res.sendFile(path.join(__dirname, 'public', 'index.html'), noStore);
 });
 
 // Step-by-step guide: turning on the authenticator app (2FA)
@@ -354,7 +370,7 @@ app.get(BASE_PATH + '/guia', (req, res) => {
 // Admin page (settings as a full page instead of the popup; opens in its own tab).
 // Not in publicPaths, so it goes through the same login as everything else.
 app.get(BASE_PATH + '/admin', (req, res) => {
-    res.sendFile(path.join(__dirname, 'public', 'admin', 'index.html'));
+    res.sendFile(path.join(__dirname, 'public', 'admin', 'index.html'), noStore);
 });
 
 // Standalone notes-only app: its own page, its own installable PWA (manifest.json below, own icon),
@@ -364,7 +380,7 @@ app.get(BASE_PATH + '/admin', (req, res) => {
 // Registered here (before express.static below) because public/notas/ is a real directory - static
 // would otherwise 301-redirect /notas to /notas/ on its own before this ever ran.
 app.get(BASE_PATH + '/notas', (req, res) => {
-    res.sendFile(path.join(__dirname, 'public', 'notas', 'index.html'));
+    res.sendFile(path.join(__dirname, 'public', 'notas', 'index.html'), noStore);
 });
 app.get(BASE_PATH + '/notas/manifest.json', (req, res) => {
     res.sendFile(path.join(ASSETS_DIR, 'notes-manifest.json'), { headers: { 'Cache-Control': 'no-cache' } });
@@ -409,9 +425,6 @@ const revalidateAppCode = res => {
 app.use(BASE_PATH + '/', express.static(path.join(PUBLIC_DIR), { setHeaders: revalidateAppCode }));
 app.get(BASE_PATH + "/manifest.json", (req, res) => {
     res.sendFile(path.join(ASSETS_DIR, "manifest.json"), { headers: { "Cache-Control": "no-cache" } });
-});
-app.get(BASE_PATH + "/asset-manifest.json", (req, res) => {
-    res.sendFile(path.join(ASSETS_DIR, "asset-manifest.json"), { headers: { "Cache-Control": "no-cache" } });
 });
 // Serve font files
 app.use('/fonts', express.static(path.join(PUBLIC_DIR, 'fonts')));

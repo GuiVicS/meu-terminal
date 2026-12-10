@@ -99,7 +99,7 @@ export function openSettingsSheet({ settings, getSession, commands, section, sou
         index.hidden = !desktop;
         page.hidden = false;
         index.querySelectorAll('button.st-row').forEach(r => r.classList.toggle('is-current', r.dataset.slug === slug));
-        sheet.setHead(desktop ? 'Ajustes' : meta.label, desktop ? null : { label: 'Configurações', run: showIndex });
+        sheet.setHead(desktop ? 'Configurações' : meta.label, desktop ? null : { label: 'Configurações', run: showIndex });
         sheet.sheet.scrollTop = 0;
     };
     index.addEventListener('click', e => {

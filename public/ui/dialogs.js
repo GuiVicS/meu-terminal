@@ -259,7 +259,7 @@ export function mountSettingsSections(body, { settings, getSession, commands }) 
                     <option value="reduced">Reduzidas</option>
                 </select>
             </label>
-            <label class="setting">
+            <label class="setting touch-only">
                 <span class="setting-text">Feedback tátil
                     <span class="setting-help">Vibração leve ao tocar (Android; iPhone com iOS 18+)</span></span>
                 <input type="checkbox" class="switch" data-setting="haptics">

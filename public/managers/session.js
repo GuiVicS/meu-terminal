@@ -257,10 +257,23 @@ export default class TerminalSession {
             term.loadAddon(addons.canvas);
         }
         term.loadAddon(addons.image);
-        try {
-            term.loadAddon(addons.ligatures);
-        } catch (e) {
-            console.warn('Ligatures addon could not be loaded:', e);
+        // O addon lê as fontes locais (queryLocalFonts), que só funciona com a página visível:
+        // em segundo plano dava "SecurityError: Page needs to be visible" a cada carregamento
+        const loadLigatures = () => {
+            try {
+                term.loadAddon(addons.ligatures);
+            } catch (e) {
+                console.warn('Ligatures addon could not be loaded:', e);
+            }
+        };
+        if (document.visibilityState === 'visible') loadLigatures();
+        else {
+            const onVisible = () => {
+                if (document.visibilityState !== 'visible') return;
+                document.removeEventListener('visibilitychange', onVisible);
+                loadLigatures();
+            };
+            document.addEventListener('visibilitychange', onVisible);
         }
 
         // Mobile keyboards: no auto-capitalize / autocorrect inside a shell

@@ -46,7 +46,7 @@ test('markdown: common syntax renders', async () => {
     assert.match(html, /<ul><li>item 1<\/li>/);
     assert.match(html, /md-task done/);
     assert.match(html, /<ol><li>um<\/li><li>dois<\/li><\/ol>/);
-    assert.match(html, /<div class="md-code" data-lang="javascript" data-ext="js" data-closed>/);
+    assert.match(html, /<div class="md-code wrap" data-lang="javascript" data-ext="js" data-closed>/);
     assert.match(html, /<span>JavaScript<\/span>/);
     assert.match(html, /data-code-act="copy"/);
     assert.match(html, /<pre><code>const a = 1;<\/code><\/pre>/);
