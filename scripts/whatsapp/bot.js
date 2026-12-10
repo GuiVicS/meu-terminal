@@ -5,14 +5,16 @@
  * contexto, comandos com "-", mídia de todo tipo e notificações.
  *
  * Você e o bot usam o mesmo número, então toda mensagem chega como "fromMe": as do bot começam com
- * *Agente* e têm o id guardado, e só elas são ignoradas. Mensagens de outras pessoas do grupo nunca
- * são atendidas.
+ * *Agente* e têm o id guardado, e só elas são ignoradas. O que outros programas mandam pela API com o
+ * mesmo número (ferramenta MCP da Evolution) é ignorado pelos ids em api-sent.js. Mensagens de outras
+ * pessoas do grupo nunca são atendidas.
  */
 const fs = require('fs');
 const path = require('path');
 const { EvolutionClient } = require('./evolution');
 const { MediaProcessor, describe } = require('./media');
 const { styleInstruction, SHORT_REMINDER, toWhatsApp, split, withMark, isBotText } = require('./format');
+const { readApiSentIds } = require('./api-sent');
 
 const CONFIG_KEY = 'whatsapp-config';
 const STATE_KEY = 'whatsapp-state';
@@ -26,6 +28,7 @@ const PROGRESS_EVERY_MS = 3 * 60 * 1000;
 const SEEN_KEEP = 400;
 const MAX_FILES_BACK = 5;
 const SEND_FILE_MAX = 60 * 1024 * 1024;
+const API_SENT_GRACE_S = 4; // segundos que uma mensagem nova espera pelo id gravado por quem mandou pela API
 const FILE_RE = /(\/[\w\-./@+À-ÿ ]*?\.(?:png|jpe?g|webp|gif|pdf|mp4|mov|webm|mp3|ogg|opus|wav|m4a|xlsx|docx|pptx|csv|zip|md|txt|html|svg))(?=[\s`'")\],;:!?]|$)/gi;
 const MIME = {
     png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', svg: 'image/svg+xml',
@@ -195,18 +198,24 @@ class WhatsAppBot {
             const records = await this.client().recentMessages(cfg.groupId, 25);
             this.status.lastPollAt = Date.now();
             this.status.lastError = null;
+            const nowSec = Date.now() / 1000;
             const fresh = records
                 .filter(r => r?.key?.id && !this.seen.has(r.key.id) && Number(r.messageTimestamp) >= (this.state.since || 0))
                 .sort((a, b) => Number(a.messageTimestamp) - Number(b.messageTimestamp));
-            for (const r of fresh) {
+            // Quem manda pela API grava o id logo depois da resposta: uma mensagem de segundos atrás
+            // espera a próxima leitura, para não ser atendida antes de o id chegar ao arquivo.
+            const cut = fresh.findIndex(r => nowSec - Number(r.messageTimestamp) < API_SENT_GRACE_S);
+            const ready = cut === -1 ? fresh : fresh.slice(0, cut);
+            const apiSent = ready.length ? readApiSentIds() : new Set();
+            for (const r of ready) {
                 this.seen.add(r.key.id);
-                // Só o dono do número (fromMe) e nunca o que o próprio bot mandou
-                if (!r.key.fromMe || this.sentIds.has(r.key.id)) continue;
+                // Só o dono do número (fromMe) e nunca o que o próprio bot ou outro programa mandou pela API
+                if (!r.key.fromMe || this.sentIds.has(r.key.id) || apiSent.has(r.key.id)) continue;
                 const info = describe(r);
                 if (info.kind === 'ignore' || isBotText(info.text)) continue;
                 this.chain = this.chain.then(() => this.handle(r, info)).catch(e => this.reply(`⚠️ ${e.message}`).catch(() => {}));
             }
-            if (fresh.length) this.saveState({ since: Math.max(this.state.since || 0, ...fresh.map(r => Number(r.messageTimestamp))) });
+            if (ready.length) this.saveState({ since: Math.max(this.state.since || 0, ...ready.map(r => Number(r.messageTimestamp))) });
         } catch (e) {
             this.status.lastError = e.message;
         } finally {
