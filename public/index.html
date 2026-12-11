@@ -32,18 +32,11 @@
                 }
             } catch (e) { /* storage unavailable: keep dark */ }
             document.documentElement.setAttribute('data-theme', theme);
-            // iPhone-only layout (Liquid Glass look, floating agent message box): styles.css,
-            // agent/composer.js. Set before first paint so nothing jumps. Settings → Interface can
-            // switch it back to the classic layout or put the same visual on any phone.
-            var visual = 'glass';
-            try {
-                visual = JSON.parse(localStorage.getItem('meuterminal-settings') || '{}').iphoneVisual || 'glass';
-            } catch (e) { /* storage unavailable: keep the iPhone default */ }
-            // Vidro em qualquer celular (iPhone e Android); 'glass-any' é o valor antigo, mesmo efeito
+            // Layout de celular (vidro), em iPhone e Android. Antes do primeiro quadro, para nada pular
             var isPhone = /iPhone|iPod/.test(navigator.userAgent)
                 || (window.matchMedia('(pointer: coarse)').matches
                     && Math.min(window.screen.width || 0, window.screen.height || 0) < 720);
-            if (visual !== 'classic' && isPhone) document.documentElement.setAttribute('data-iphone', '');
+            if (isPhone) document.documentElement.setAttribute('data-iphone', '');
             // Desktop (tela larga, mouse): barra lateral e chat como o Claude Desktop (ui/desktopSidebar.js)
             if (!isPhone && window.innerWidth >= 900 && !window.matchMedia('(pointer: coarse)').matches) {
                 document.documentElement.setAttribute('data-desktop', '');

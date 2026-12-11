@@ -275,7 +275,7 @@ export default class AgentSession {
         this.logFade = attachEdgeFade(this.el.log, { overlay: false }); // tem as camadas dela (.ag-edge-top/bottom)
         this.watchOverlayHeights();
         watchEdgeBlur();
-        this.onRelock = e => this.relock(e.detail.agent, e.detail.acp);
+        this.onRelock = e => (e.detail.all ? this.relockAll() : this.relock(e.detail.agent, e.detail.acp));
         window.addEventListener('conversation-relock', this.onRelock);
         this.probeEvery = setInterval(() => {
             if (document.visibilityState === 'visible') this.probeConnection();
@@ -377,6 +377,7 @@ export default class AgentSession {
         const conv = this.lockedInfo || (this.session?.acpSessionId ? { agent: this.session.agent, acpSessionId: this.session.acpSessionId } : null);
         const key = conv ? conversationKey(conv.agent, conv.acpSessionId) : '';
         if (key) query.set('unlock', key);
+        this.usedKey = !!key; // aberta com a senha: "Trancar agora" fecha esta aba também
         const ws = new WebSocket(`${protocol}//${window.location.host}${basePath()}/?${query}`);
         this.ws = ws;
         const timeout = this.later(() => { if (ws.readyState !== WebSocket.OPEN) ws.close(); }, 8000);
@@ -524,7 +525,7 @@ export default class AgentSession {
             box.innerHTML = `<span class="ag-locked-ic">${icon('lock', 30)}</span>
                 <h3>Conversa trancada</h3>
                 <p class="ag-locked-sub"></p>
-                <input type="password" class="ag-locked-input" autocomplete="current-password" aria-label="Senha da conversa" placeholder="Senha" enterkeyhint="go">
+                <input type="password" class="ag-locked-input" autocomplete="current-password" aria-label="Senha das conversas trancadas" placeholder="Senha" enterkeyhint="go">
                 <p class="ag-locked-error" role="alert"></p>
                 <button type="submit" class="btn btn-primary">${icon('lockOpen', 16)}<span>Abrir</span></button>`;
             this.el.body.parentElement.insertBefore(box, this.el.body);
@@ -552,7 +553,7 @@ export default class AgentSession {
             });
         }
         box.querySelector('.ag-locked-sub').textContent = this.lockedInfo.title
-            ? `"${this.lockedInfo.title}" pede a senha para abrir.` : 'Digite a senha para ver e continuar esta conversa.';
+            ? `"${this.lockedInfo.title}" pede a senha para abrir.` : 'Digite a senha das conversas trancadas para ver e continuar esta.';
         box.hidden = false;
         this.renderHead();
         if (this.active && !window.matchMedia('(pointer: coarse)').matches) box.querySelector('input').focus({ preventScroll: true });
@@ -581,6 +582,14 @@ export default class AgentSession {
         this.ws = null;
         try { ws?.close(); } catch { /* já fechou */ }
         this.showLocked({ agent, acpSessionId: acp, title: this.lockedInfo?.title || null });
+    }
+
+    /** "Trancar agora" (todas): as abas abertas com a senha voltam a pedir a senha. */
+    relockAll() {
+        if (!this.usedKey) return;
+        const conv = this.lockedInfo || this.session;
+        if (!conv?.acpSessionId) return;
+        this.relock(conv.agent, conv.acpSessionId);
     }
 
     applySession(session) {

@@ -1,6 +1,12 @@
 /**
  * conversation-lock.js
- * Tranca de conversa com senha. A senha não é guardada: só o hash (scrypt com sal) na coluna
+ * Conversas trancadas: TODAS usam a mesma senha (o "cofre"). A conversa trancada guarda só a marca
+ * 'cofre' em lock_hash; o hash da senha (scrypt com sal) fica uma vez só, no meta 'conversation-vault'.
+ * Acertar a senha dá UMA chave que abre todas as trancadas (e a lista delas, que fica escondida).
+ * Conversas trancadas antes disto (uma senha por conversa, lock_hash 'scrypt$...') continuam abrindo
+ * com a senha própria até passarem para o cofre.
+ *
+ * Tranca de conversa com senha (formato antigo). A senha não é guardada: só o hash (scrypt com sal) na coluna
  * lock_hash de agent_conversations. Quem acerta a senha recebe uma chave temporária (HMAC), que a
  * tela manda de volta ao abrir a conversa, ao enviar mensagem, ao renomear ou apagar.
  *
@@ -49,8 +55,32 @@ function issueKey(agent, acp, stored) {
     return { key: `${exp}.${sign(agent, acp, stored, exp)}`, expiresAt: exp };
 }
 
-function keyValid(agent, acp, stored, key) {
+// ---------- cofre: uma senha para todas ----------
+const VAULT = 'cofre';
+const signVault = (vaultHash, exp) => crypto.createHmac('sha256', secret).update(`${VAULT}|${vaultHash}|${exp}`).digest('base64url');
+
+/** Chave do cofre (abre todas as trancadas). Trocar a senha invalida as chaves antigas. */
+function issueVaultKey(vaultHash) {
+    const exp = Date.now() + KEY_TTL;
+    return { key: `v.${exp}.${signVault(vaultHash, exp)}`, expiresAt: exp, scope: VAULT };
+}
+
+function vaultKeyValid(vaultHash, key) {
+    if (!vaultHash) return false;
+    const [tag, expText, mac] = String(key || '').split('.');
+    const exp = Number(expText);
+    if (tag !== 'v' || !mac || !Number.isFinite(exp) || exp < Date.now()) return false;
+    const want = Buffer.from(signVault(vaultHash, exp));
+    const got = Buffer.from(mac);
+    return want.length === got.length && crypto.timingSafeEqual(want, got);
+}
+
+/** Senha do cofre, com o mesmo limite de tentativas (5 erros = 5 min). */
+const verifyVaultOrThrow = (vaultHash, password) => verifyOrThrow(VAULT, '*', vaultHash, password);
+
+function keyValid(agent, acp, stored, key, vaultHash = null) {
     if (!stored) return true;
+    if (stored === VAULT) return vaultKeyValid(vaultHash, key);
     const [expText, mac] = String(key || '').split('.');
     const exp = Number(expText);
     if (!mac || !Number.isFinite(exp) || exp < Date.now()) return false;
@@ -91,4 +121,4 @@ function verifyOrThrow(agent, acp, stored, password) {
     if (!ok) throw Object.assign(new Error('Senha errada.'), { status: 401 });
 }
 
-module.exports = { hashPassword, checkPassword, badPassword, issueKey, keyValid, verifyOrThrow, KEY_TTL, MIN_LEN };
+module.exports = { VAULT, issueVaultKey, vaultKeyValid, verifyVaultOrThrow, hashPassword, checkPassword, badPassword, issueKey, keyValid, verifyOrThrow, KEY_TTL, MIN_LEN };

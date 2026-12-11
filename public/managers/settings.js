@@ -10,8 +10,6 @@ export const DEFAULT_SETTINGS = {
     // Interface
     theme: 'dark',            // 'dark' | 'light' | 'system'
     motion: 'system',         // 'system' | 'reduced'
-    // 'glass' (any phone: iPhone and Android) | 'classic' (no phone layout); 'glass-any' (valor antigo) = 'glass'
-    iphoneVisual: 'glass',
     // Vibração leve ao tocar (ui/haptics.js): Android e iPhone com iOS 18+
     haptics: true,
     // Terminal
@@ -31,8 +29,6 @@ export default class SettingsManager {
         this.storage = new StorageManager('meuterminal-');
         this.listeners = new Set();
         this.values = { ...DEFAULT_SETTINGS, ...(this.storage.get('settings') || {}) };
-        // 'glass-any' (antigo "Vidro em qualquer celular") agora é o próprio 'glass'
-        if (this.values.iphoneVisual === 'glass-any') this.values.iphoneVisual = 'glass';
         this.systemDark = window.matchMedia('(prefers-color-scheme: dark)');
         // Follow OS theme changes while "system" is selected
         this.systemDark.addEventListener?.('change', () => {
@@ -41,7 +37,6 @@ export default class SettingsManager {
         this.applyTheme();
         this.applyMotion();
         setHaptics(this.values.haptics);
-        this.applyIphoneVisual();
         // Another tab (e.g. /admin) changed a setting: pick it up here too
         window.addEventListener('storage', e => {
             if (e.key !== this.storage._getKey('settings')) return;
@@ -51,7 +46,6 @@ export default class SettingsManager {
                 this.values[key] = next[key];
                 if (key === 'theme') this.applyTheme();
                 if (key === 'motion') this.applyMotion();
-                if (key === 'iphoneVisual') this.applyIphoneVisual();
         if (key === 'haptics') setHaptics(value);
                 this.listeners.forEach(fn => fn(key, next[key]));
             });
@@ -69,7 +63,6 @@ export default class SettingsManager {
         this.storage.set('settings', this.values);
         if (key === 'theme') this.applyTheme();
         if (key === 'motion') this.applyMotion();
-        if (key === 'iphoneVisual') this.applyIphoneVisual();
         this.listeners.forEach(fn => fn(key, value));
     }
 
@@ -93,18 +86,5 @@ export default class SettingsManager {
 
     applyMotion() {
         document.documentElement.toggleAttribute('data-reduced-motion', this.values.motion === 'reduced');
-    }
-
-    /**
-     * Phone layout (Liquid Glass) on any phone, iPhone and Android. index.html sets data-iphone
-     * before the first paint (same rule), so this keeps the attribute in sync when the preference
-     * is changed in Settings → Interface.
-     */
-    applyIphoneVisual() {
-        const mode = this.values.iphoneVisual;
-        const isPhone = /iPhone|iPod/.test(navigator.userAgent)
-            || (window.matchMedia('(pointer: coarse)').matches
-                && Math.min(window.screen.width, window.screen.height) < 720);
-        document.documentElement.toggleAttribute('data-iphone', mode !== 'classic' && isPhone);
     }
 }

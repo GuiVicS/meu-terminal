@@ -5,8 +5,8 @@
 import { askText, askConfirm } from '../ui/prompt.js';
 import { toast } from '../ui/toast.js';
 import {
-    updateConversation, deleteConversation, stopAgent, askUnlock, conversationKey, forgetConversationKey,
-    setConversationPassword, removeConversationPassword, relockOpenTabs,
+    updateConversation, deleteConversation, stopAgent, askUnlock, conversationKey, lockVault,
+    lockConversation, changeVaultPassword, unlockConversationForGood,
 } from './conversations.js';
 
 /**
@@ -32,23 +32,23 @@ export function conversationMenuItems({ agent, row: r, pins, togglePin, openTab,
     const lockItems = r.locked
         ? [
             ...(conversationKey(agent, r.acp) ? [{ label: 'Trancar agora', icon: 'lock', run: () => {
-                forgetConversationKey(agent, r.acp);
-                relockOpenTabs(agent, r.acp);
-                toast('Conversa trancada.');
+                lockVault();
+                toast('Conversas trancadas. A senha vai ser pedida de novo.');
+                refresh();
             } }] : []),
-            { label: 'Trocar a senha', icon: 'lock', run: async () => {
-                if (await setConversationPassword(agent, r.acp, { locked: true })) toast('Senha trocada.');
+            { label: 'Trocar a senha das trancadas', icon: 'lock', run: async () => {
+                if (await changeVaultPassword()) toast('Senha trocada. Ela vale para todas as conversas trancadas.');
             } },
-            { label: 'Tirar a senha', icon: 'lockOpen', run: async () => {
-                if (await removeConversationPassword(agent, r.acp)) {
-                    toast('A conversa abre sem senha agora.');
+            { label: 'Destrancar', icon: 'lockOpen', run: async () => {
+                if (await unlockConversationForGood(agent, r.acp, { title: r.title })) {
+                    toast('A conversa voltou para a lista e abre sem senha.');
                     await refresh();
                 }
             } },
         ]
-        : [{ label: 'Trancar com senha', icon: 'lock', run: async () => {
-            if (await setConversationPassword(agent, r.acp)) {
-                toast('Conversa trancada. Ela pede a senha quando for aberta de novo.', { duration: 5000 });
+        : [{ label: 'Trancar', icon: 'lock', run: async () => {
+            if (await lockConversation(agent, r.acp)) {
+                toast('Conversa trancada. Ela está em "Conversas trancadas".', { duration: 5000 });
                 await refresh();
             }
         } }];

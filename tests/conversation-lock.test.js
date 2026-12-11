@@ -35,3 +35,15 @@ test('tranca: 5 senhas erradas bloqueiam, mesmo a certa', () => {
     assert.throws(() => lock.verifyOrThrow('claude', 'bloq', h, 'abcd1234'), e => e.status === 429);
     assert.doesNotThrow(() => lock.verifyOrThrow('claude', 'outra', h, 'abcd1234'));
 });
+
+test('cofre: uma chave abre todas as trancadas e só elas', () => {
+    const hash = lock.hashPassword('senha-unica');
+    const { key, scope } = lock.issueVaultKey(hash);
+    assert.equal(scope, 'cofre');
+    assert.ok(lock.keyValid('claude', 'a', lock.VAULT, key, hash));
+    assert.ok(lock.keyValid('codex', 'b', lock.VAULT, key, hash));
+    assert.ok(!lock.keyValid('claude', 'a', lock.VAULT, key, lock.hashPassword('outra')), 'senha trocada: chave velha não vale');
+    assert.ok(!lock.keyValid('claude', 'a', lock.hashPassword('x1234'), key, hash), 'não abre trancada do formato antigo');
+    assert.ok(!lock.keyValid('claude', 'a', lock.VAULT, '', hash));
+    assert.ok(!lock.vaultKeyValid(null, key), 'sem senha criada: nada abre');
+});
