@@ -2,7 +2,7 @@
  * Auditoria do vidro (public/styles.css): todo glassmorphism do app segue um sistema só, como o
  * expo-glass-effect faz no iOS nativo (que não roda na web):
  * - todo backdrop-filter usa o token --glass-blur (que vira sólido em "Reduzir transparência",
- *   "Aumentar contraste" e no visual Clássico), menos os véus/scrims listados abaixo;
+ *   "Aumentar contraste"), menos os véus/scrims listados abaixo;
  * - toda peça com o material tem a borda especular --glass-edge.
  */
 const test = require('node:test');

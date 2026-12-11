@@ -1434,7 +1434,21 @@ app.delete(BASE_PATH + '/api/agent-accounts/:agent/:id', accountRoute(async (req
 // A tela manda a chave recebida ao acertar a senha neste cabeçalho (ou em ?unlock= no socket)
 const LOCK_HEADER = 'x-conversa-chave';
 const lockOf = (agent, acp) => agentGateway.store.getLock(agent, acp);
-const conversationOpen = (agent, acp, key) => conversationLock.keyValid(agent, acp, lockOf(agent, acp), key);
+// Uma senha só para todas as trancadas (o cofre): o hash fica no meta, a conversa guarda só 'cofre'
+const VAULT_META = 'conversation-vault';
+const vaultHash = () => sessionStore.getMeta(VAULT_META) || null;
+const vaultOpen = key => conversationLock.vaultKeyValid(vaultHash(), key);
+const conversationOpen = (agent, acp, key) => conversationLock.keyValid(agent, acp, lockOf(agent, acp), key, vaultHash());
+
+/**
+ * Trancadas no formato antigo (senha própria) que usam esta mesma senha passam para o cofre.
+ * Só depois de a senha do cofre ter sido conferida ou criada.
+ */
+function adoptLegacyLocks(password) {
+    for (const c of agentGateway.store.legacyLocks()) {
+        if (conversationLock.checkPassword(password, c.lock_hash)) agentGateway.store.setLock(c.agent, c.acp_session_id, conversationLock.VAULT);
+    }
+}
 const agentTabSockets = new Set(); // { ws, row, key }: fechados quando a conversa deles é trancada
 
 function lockedReply(res, agent, acp) {
@@ -1476,30 +1490,97 @@ function lockRoute(fn) {
     });
 }
 
-// Trancar ou trocar a senha (trocar pede a atual)
-app.post(BASE_PATH + '/api/conversations/:agent/:acp/lock', lockRoute(async (req, res, { agent, acp, stored }) => {
+// O cofre: tem senha? quantas trancadas? (não mostra nada delas)
+app.get(BASE_PATH + '/api/conversation-vault', agentRoute(async (req, res) => {
+    res.json({ hasPassword: !!vaultHash(), open: vaultOpen(req.get(LOCK_HEADER)) });
+}));
+
+// Abrir o cofre: senha certa -> uma chave para todas as trancadas
+app.post(BASE_PATH + '/api/conversation-vault/unlock', agentRoute(async (req, res) => {
+    const stored = vaultHash();
+    if (!stored) return res.status(409).json({ error: 'Ainda não há senha. Tranque uma conversa para criar.', noPassword: true });
+    const password = String((req.body || {}).password || '');
+    try {
+        conversationLock.verifyVaultOrThrow(stored, password);
+    } catch (e) {
+        return res.status(e.status || 401).json({ error: e.message });
+    }
+    adoptLegacyLocks(password);
+    return res.json({ ok: true, ...conversationLock.issueVaultKey(stored) });
+}));
+
+// Trocar a senha de todas (pede a atual). As chaves antigas param de valer em todo aparelho.
+app.post(BASE_PATH + '/api/conversation-vault/password', agentRoute(async (req, res) => {
     const { password, current } = req.body || {};
     const bad = conversationLock.badPassword(password);
     if (bad) return res.status(400).json({ error: bad });
-    if (stored) conversationLock.verifyOrThrow(agent, acp, stored, String(current || ''));
+    const stored = vaultHash();
+    if (stored) {
+        try {
+            conversationLock.verifyVaultOrThrow(stored, String(current || ''));
+        } catch (e) {
+            return res.status(e.status || 401).json({ error: e.message });
+        }
+    }
     const hash = conversationLock.hashPassword(password);
-    agentGateway.store.setLock(agent, acp, hash);
-    closeLockedViewers(agent, acp);
-    // Quem trancou continua vendo: já recebe a chave nova
-    return res.json({ ok: true, locked: true, ...conversationLock.issueKey(agent, acp, hash) });
+    sessionStore.setMeta(VAULT_META, hash);
+    adoptLegacyLocks(password);
+    for (const t of [...agentTabSockets]) {
+        const s = agentGateway.get(t.row.url);
+        if (s?.acpSessionId) closeLockedViewers(s.agent, s.acpSessionId);
+    }
+    return res.json({ ok: true, ...conversationLock.issueVaultKey(hash) });
 }));
 
-// Abrir: senha certa -> chave temporária
+// Trancar: a conversa vai para as trancadas (some da lista). Usa a senha única: cria na primeira vez;
+// depois basta o cofre estar aberto nesta página, ou digitar a senha
+app.post(BASE_PATH + '/api/conversations/:agent/:acp/lock', lockRoute(async (req, res, { agent, acp }) => {
+    let stored = vaultHash();
+    const password = (req.body || {}).password;
+    if (!stored) {
+        const bad = conversationLock.badPassword(password);
+        if (bad) return res.status(400).json({ error: bad, noPassword: true });
+        stored = conversationLock.hashPassword(password);
+        sessionStore.setMeta(VAULT_META, stored);
+        adoptLegacyLocks(password);
+    } else if (!vaultOpen(req.get(LOCK_HEADER))) {
+        if (!password) return res.status(401).json({ error: 'Digite a senha das conversas trancadas.', needPassword: true });
+        conversationLock.verifyVaultOrThrow(stored, String(password));
+        adoptLegacyLocks(String(password));
+    }
+    agentGateway.store.setLock(agent, acp, conversationLock.VAULT);
+    closeLockedViewers(agent, acp);
+    // Quem trancou continua vendo: já recebe a chave do cofre
+    return res.json({ ok: true, locked: true, ...conversationLock.issueVaultKey(stored) });
+}));
+
+// Abrir uma conversa: a senha do cofre (ou a própria, se ainda for do formato antigo)
 app.post(BASE_PATH + '/api/conversations/:agent/:acp/unlock', lockRoute(async (req, res, { agent, acp, stored }) => {
     if (!stored) return res.json({ ok: true, locked: false });
-    conversationLock.verifyOrThrow(agent, acp, stored, String((req.body || {}).password || ''));
+    const password = String((req.body || {}).password || '');
+    if (stored === conversationLock.VAULT) {
+        conversationLock.verifyVaultOrThrow(vaultHash(), password);
+        adoptLegacyLocks(password);
+        return res.json({ ok: true, locked: true, ...conversationLock.issueVaultKey(vaultHash()) });
+    }
+    conversationLock.verifyOrThrow(agent, acp, stored, password);
+    // Formato antigo: com o cofre aberto nesta página, ela entra no cofre (a pessoa provou as duas senhas)
+    if (vaultOpen(req.get(LOCK_HEADER))) {
+        agentGateway.store.setLock(agent, acp, conversationLock.VAULT);
+        return res.json({ ok: true, locked: true, ...conversationLock.issueVaultKey(vaultHash()) });
+    }
     return res.json({ ok: true, locked: true, ...conversationLock.issueKey(agent, acp, stored) });
 }));
 
-// Tirar a senha (pede a atual)
+// Destrancar: a conversa volta para a lista normal (cofre aberto ou a senha)
 app.post(BASE_PATH + '/api/conversations/:agent/:acp/lock/remove', lockRoute(async (req, res, { agent, acp, stored }) => {
     if (!stored) return res.json({ ok: true, locked: false });
-    conversationLock.verifyOrThrow(agent, acp, stored, String((req.body || {}).password || ''));
+    const key = req.get(LOCK_HEADER);
+    if (!conversationOpen(agent, acp, key)) {
+        const password = String((req.body || {}).password || '');
+        if (stored === conversationLock.VAULT) conversationLock.verifyVaultOrThrow(vaultHash(), password);
+        else conversationLock.verifyOrThrow(agent, acp, stored, password);
+    }
     agentGateway.store.setLock(agent, acp, null);
     return res.json({ ok: true, locked: false });
 }));
@@ -1627,11 +1708,17 @@ app.get(BASE_PATH + '/api/conversations', agentRoute(async (req, res) => {
     const agent = String(req.query.agent || '');
     const cwd = req.query.cwd ? path.resolve(HOME_DIR, String(req.query.cwd).replace(/^~(?=$|[\\/])/, HOME_DIR)) : null;
     const open = new Map(agentGateway.list().filter(s => s.agent === agent && s.acpSessionId).map(s => [s.acpSessionId, s]));
+    // As trancadas ficam fora da lista; ?locked=1 lista só elas e pede o cofre aberto
+    const wantLocked = req.query.locked === '1';
+    if (wantLocked && !vaultOpen(req.get(LOCK_HEADER))) return res.status(423).json({ error: 'Digite a senha das conversas trancadas.', locked: true });
+    const listed = agentGateway.store.listConversations({ agent, cwd, archived: req.query.archived === '1', locked: wantLocked });
     res.json({
-        conversations: agentGateway.store.listConversations({ agent, cwd, archived: req.query.archived === '1' }).map(c => {
+        conversations: listed.map(c => {
             const s = open.get(c.acp_session_id);
-            const locked = !!c.lock_hash; // o título já vem escondido (store.listConversations)
-            return { acpSessionId: c.acp_session_id, title: c.title, cwd: c.cwd,
+            const locked = !!c.lock_hash;
+            // Cofre aberto: as trancadas com a senha única mostram o nome de verdade
+            const title = locked && c.lock_hash === conversationLock.VAULT ? c.realTitle : c.title;
+            return { acpSessionId: c.acp_session_id, title, cwd: c.cwd,
                 updatedAt: c.updated_at, origin: c.origin, unread: !!c.unread, archived: !!c.archived_at, locked,
                 sessionId: s?.id || null, status: s && s.status !== 'stopped' ? s.status : null };
         }),

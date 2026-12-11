@@ -15,7 +15,7 @@ import { esc } from '../agent/markdown.js';
 import { showMenu } from './contextMenu.js';
 import { toast } from './toast.js';
 import { agentIconName } from './agent-logos.js';
-import { fetchConversations, conversationRows, updateConversation } from '../agent/conversations.js';
+import { fetchConversations, fetchLockedConversations, conversationRows, updateConversation, askVaultUnlock, lockVault } from '../agent/conversations.js';
 import { conversationMenuItems } from '../agent/conversationMenu.js';
 import { haptic } from './haptics.js';
 import { hasTextSelection, watchTextSelection } from './textSelection.js';
@@ -237,9 +237,11 @@ export default class ConversationDrawer {
         const agent = this.getAgent();
         if (!agent) return;
         const id = agent.session?.agent || agent.agentId;
-        const [list, pins, archived] = await Promise.allSettled([fetchConversations(id), pinsApi('GET'),
-            this.archived ? fetchConversations(id, { archived: true }) : Promise.resolve(null)]);
+        const [list, pins, archived, locked] = await Promise.allSettled([fetchConversations(id), pinsApi('GET'),
+            this.archived ? fetchConversations(id, { archived: true }) : Promise.resolve(null),
+            this.lockedList ? fetchLockedConversations(id) : Promise.resolve(null)]);
         if (this.getAgent() !== agent) return;
+        if (this.lockedList) this.lockedList = locked.status === 'fulfilled' ? locked.value : null;
         if (pins.status === 'fulfilled') this.pins = pins.value;
         if (archived.status === 'fulfilled' && archived.value) this.archived = archived.value;
         if (list.status === 'fulfilled') {
@@ -319,7 +321,25 @@ export default class ConversationDrawer {
             html += `<h3 class="cv-section">Arquivadas</h3>${rowsA.length ? `<ul class="cv-ul">${rowsA.filter(match).map(row).join('')}</ul>` : '<p class="cv-note">Nenhuma conversa arquivada.</p>'}`;
         }
         html += `<button type="button" class="cv-more" data-cv="archived">${this.archived ? 'Ocultar arquivadas' : 'Ver arquivadas'}</button>`;
+        // Trancadas: fora da lista; aparecem aqui só depois da senha (a mesma para todas)
+        if (this.lockedList) {
+            const rowsL = conversationRows(this.lockedList, null).map(r => ({ ...r, locked: true }));
+            rowsL.forEach(r => this.rowsByKey.set(r.key, r));
+            html += `<h3 class="cv-section">Trancadas</h3>${rowsL.length ? `<ul class="cv-ul">${rowsL.filter(match).map(row).join('')}</ul>` : '<p class="cv-note">Nenhuma conversa trancada.</p>'}`;
+        }
+        html += `<button type="button" class="cv-more" data-cv="locked">${icon('lock', 15)} ${this.lockedList ? 'Trancar e ocultar' : 'Conversas trancadas'}</button>`;
         this.list.innerHTML = html;
+    }
+
+    /** Mostra (pede a senha) ou esconde e tranca de novo as conversas trancadas. */
+    async toggleLocked() {
+        if (this.lockedList) {
+            lockVault();
+            return;
+        }
+        if (!(await askVaultUnlock())) return;
+        this.lockedList = [];
+        this.load();
     }
 
     async pick(key) {
@@ -379,6 +399,7 @@ export default class ConversationDrawer {
             else if (act === 'all') { this.showAll = true; this.render(); }
             else if (act === 'retry') this.load();
             else if (act === 'archived') { this.archived = this.archived ? null : []; this.load(); this.render(); }
+            else if (act === 'locked') this.toggleLocked();
             else if (act === 'search') {
                 this.searchBox.hidden = !this.searchBox.hidden;
                 if (!this.searchBox.hidden) this.searchInput.focus();
@@ -391,6 +412,11 @@ export default class ConversationDrawer {
             if (e.key === 'Escape' && this.isOpen && !document.querySelector('.menu')) { e.preventDefault(); this.close(); }
         });
         window.addEventListener('resize', () => this.sync());
+        window.addEventListener('conversation-relock', e => {
+            if (!e.detail?.all || !this.lockedList) return;
+            this.lockedList = null;
+            this.render();
+        });
     }
 
     // ---------- gesto ----------

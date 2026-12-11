@@ -190,13 +190,21 @@ class AgentStore {
     }
 
     /** A lista lateral: uma consulta só, sem depender de agente nem de pasta (a pasta é filtro opcional). */
-    listConversations({ agent, cwd = null, archived = false, limit = 300 }) {
-        const where = `agent = ? AND deleted_at IS NULL AND has_messages = 1 AND archived_at IS ${archived ? 'NOT NULL' : 'NULL'}`;
+    listConversations({ agent, cwd = null, archived = false, locked = false, limit = 300 }) {
+        // As trancadas somem da lista normal (e das arquivadas): só aparecem em locked = true, todas juntas
+        const where = locked
+            ? 'agent = ? AND deleted_at IS NULL AND has_messages = 1 AND lock_hash IS NOT NULL'
+            : `agent = ? AND deleted_at IS NULL AND has_messages = 1 AND lock_hash IS NULL AND archived_at IS ${archived ? 'NOT NULL' : 'NULL'}`;
         const rows = cwd
             ? this.db.prepare(`SELECT * FROM agent_conversations WHERE ${where} AND cwd = ? ORDER BY updated_at DESC LIMIT ?`).all(agent, cwd, limit)
             : this.db.prepare(`SELECT * FROM agent_conversations WHERE ${where} ORDER BY updated_at DESC LIMIT ?`).all(agent, limit);
         // Trancada: só o nome dado pela pessoa aparece (o título automático é a primeira mensagem)
-        return rows.map(r => ({ ...r, title: r.lock_hash ? (r.custom_title || 'Conversa trancada') : (r.custom_title || r.title) }));
+        return rows.map(r => ({ ...r, realTitle: r.custom_title || r.title, title: r.lock_hash ? (r.custom_title || 'Conversa trancada') : (r.custom_title || r.title) }));
+    }
+
+    /** Todas as trancadas com o formato antigo (uma senha por conversa). */
+    legacyLocks() {
+        return this.db.prepare("SELECT agent, acp_session_id, lock_hash FROM agent_conversations WHERE lock_hash IS NOT NULL AND lock_hash != 'cofre' AND deleted_at IS NULL").all();
     }
 
     /** Nome, arquivar, lida/não lida. Conversa conhecida só de nome (índice) também vale. */

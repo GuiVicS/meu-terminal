@@ -9,7 +9,7 @@ import { icon } from './icons.js';
 import { attachEdgeFade } from './edgeFade.js';
 import { createAccountRow } from './accountRow.js';
 import { agentIconName } from './agent-logos.js';
-import { fetchConversations, conversationRows, updateConversation } from '../agent/conversations.js';
+import { fetchConversations, fetchLockedConversations, conversationRows, updateConversation, askVaultUnlock, lockVault } from '../agent/conversations.js';
 import { conversationMenuItems } from '../agent/conversationMenu.js';
 import { showMenu } from './contextMenu.js';
 import { toast } from './toast.js';
@@ -68,6 +68,7 @@ export default class DesktopSidebar {
         this.onlyFolder = localStorage.getItem(FOLDER_KEY) === '1';
         this.error = null;
         this.archived = null; // null = seção fechada
+        this.lockedList = null; // conversas trancadas: null = escondidas (cofre fechado)
         this.keepUnread = null;
         this.pins = [];
         this.query = '';
@@ -173,13 +174,15 @@ export default class DesktopSidebar {
         const folder = this.onlyFolder ? this.ws.currentFolder() : null;
         this.historyFolder = this.ws.currentFolder();
         try {
-            const [list, pins, archived] = await Promise.all([fetchConversations(agent, { cwd: folder }), api('GET', 'agent-pins').catch(() => null),
-                this.archived ? fetchConversations(agent, { cwd: folder, archived: true }) : null]);
+            const [list, pins, archived, locked] = await Promise.all([fetchConversations(agent, { cwd: folder }), api('GET', 'agent-pins').catch(() => null),
+                this.archived ? fetchConversations(agent, { cwd: folder, archived: true }) : null,
+                this.lockedList ? fetchLockedConversations(agent).catch(() => null) : null]);
             if (agent !== this.agent) return;
+            if (this.lockedList) this.lockedList = locked; // null: a senha caiu (trocada ou expirou)
             if (pins) this.pins = pins.pins || [];
             if (archived) this.archived = archived;
             this.clearCurrentUnread(list);
-            const sig = JSON.stringify([list, this.pins, folder, archived]);
+            const sig = JSON.stringify([list, this.pins, folder, archived, this.lockedList]);
             this.error = null;
             this.history = list;
             if (sig !== this.sig) { this.sig = sig; this.render(); }
@@ -243,6 +246,15 @@ export default class DesktopSidebar {
         } else {
             html += '<button type="button" class="dk-filter dk-archived" data-dk="archived">Ver arquivadas</button>';
         }
+        // Trancadas: fora da lista; aparecem aqui só depois da senha (a mesma para todas)
+        if (this.lockedList) {
+            const rowsL = conversationRows(this.lockedList, null).map(r => ({ ...r, locked: true }));
+            rowsL.forEach(r => this.rows.set(r.key, r));
+            html += `<h3 class="dk-section">Trancadas <button type="button" class="dk-filter" data-dk="locked">trancar</button></h3>`
+                + (rowsL.length ? `<ul class="dk-ul">${rowsL.filter(match).map(row).join('')}</ul>` : '<p class="dk-note">Nenhuma conversa trancada.</p>');
+        } else {
+            html += `<button type="button" class="dk-filter dk-archived dk-locked" data-dk="locked">${icon('lock', 12)} Conversas trancadas</button>`;
+        }
         this.convs.innerHTML = html;
     }
 
@@ -251,6 +263,18 @@ export default class DesktopSidebar {
     newConversation() {
         haptic('light');
         return this.ws.createAgent(this.agent, this.ws.settings?.get('defaultCwd') || this.ws.currentFolder());
+    }
+
+    /** Mostra (pede a senha) ou esconde e tranca de novo as conversas trancadas. */
+    async toggleLocked() {
+        if (this.lockedList) {
+            lockVault();
+            return;
+        }
+        if (!(await askVaultUnlock())) return;
+        this.lockedList = [];
+        this.sig = '';
+        this.refresh();
     }
 
     pick(key) {
@@ -304,6 +328,13 @@ export default class DesktopSidebar {
     }
 
     bind() {
+        // "Trancar agora" em qualquer lugar: a seção das trancadas some
+        window.addEventListener('conversation-relock', e => {
+            if (!e.detail?.all || !this.lockedList) return;
+            this.lockedList = null;
+            this.sig = '';
+            this.render();
+        });
         this.el.addEventListener('click', e => {
             const more = e.target.closest('[data-more]');
             const conv = e.target.closest('.dk-conv');
@@ -315,6 +346,7 @@ export default class DesktopSidebar {
             if (act === 'toggle') this.toggle();
             else if (act === 'new') this.newConversation();
             else if (act === 'retry') this.refresh();
+            else if (act === 'locked') this.toggleLocked();
             else if (act === 'archived') {
                 this.archived = this.archived ? null : [];
                 this.sig = '';

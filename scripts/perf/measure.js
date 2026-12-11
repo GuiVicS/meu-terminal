@@ -4,7 +4,6 @@
 const puppeteer = require(process.env.PUPPETEER_PATH || 'puppeteer-core');
 const { codeAt, currentStep, base32Decode } = require('../totp');
 const BASE = process.env.BASE; const sleep = ms => new Promise(r => setTimeout(r, ms));
-const VISUAL = process.env.VISUAL || 'glass';
 (async () => {
     const browser = await puppeteer.launch({ executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium', headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', '--enable-gpu-rasterization'] });
     const ctx = await browser.createBrowserContext();
@@ -31,11 +30,10 @@ const VISUAL = process.env.VISUAL || 'glass';
 
     const ph = await ctx.newPage();
     await ph.emulate(puppeteer.KnownDevices['iPhone 15 Pro']);
-    await ph.evaluateOnNewDocument(v => {
-        try { const k = 'meuterminal-settings'; const s = JSON.parse(localStorage.getItem(k) || '{}'); s.iphoneVisual = v; localStorage.setItem(k, JSON.stringify(s)); } catch {}
+    await ph.evaluateOnNewDocument(() => {
         window.__lt = 0; window.__ltn = 0;
         new PerformanceObserver(l => { for (const e of l.getEntries()) { window.__lt += e.duration; window.__ltn++; } }).observe({ type: 'longtask', buffered: true });
-    }, VISUAL);
+    });
     const cdp = await ph.createCDPSession();
     await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
     await cdp.send('Performance.enable');
@@ -92,7 +90,7 @@ const VISUAL = process.env.VISUAL || 'glass';
     const lt2 = await ph.evaluate(() => [Math.round(window.__lt), window.__ltn]);
     const dom = await ph.evaluate(() => document.getElementsByTagName('*').length);
     console.log(JSON.stringify({
-        visual: VISUAL, attr: visual, loadMs, longTasksAtLoad: lt1, switchMs: switchTimes, scroll, drawer, longTasksTotal: lt2, domNodes: dom,
+        attr: visual, loadMs, longTasksAtLoad: lt1, switchMs: switchTimes, scroll, drawer, longTasksTotal: lt2, domNodes: dom,
         scriptS: +(m2.ScriptDuration).toFixed(2), styleS: +(m2.RecalcStyleDuration).toFixed(2), layoutS: +(m2.LayoutDuration).toFixed(2),
         heapMB: Math.round(m2.JSHeapUsedSize / 1e6),
     }));
