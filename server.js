@@ -398,6 +398,7 @@ app.get(BASE_PATH + '/config.js', (req, res) => {
         filesAvailable: FILES_ENABLED, // file manager tabs
         notesAvailable: NOTES_ENABLED, // notes tabs
         webhooksAvailable: WEBHOOKS_ENABLED, // /admin/webhooks
+        viewerLibs, // visualizador universal: onde estão pdf.js, SheetJS e docx-preview
         hljsVersion: HLJS_VERSION, // syntax highlighting in the agent chat (vendor/hljs/<version>/)
         version: APP_VERSION,
         cacheName: CACHE_NAME,
@@ -436,6 +437,20 @@ app.use(`${BASE_PATH}/vendor/hljs/${HLJS_VERSION}/`, express.static(
     path.join(__dirname, 'node_modules/@highlightjs/cdn-assets/es/'),
     { immutable: true, maxAge: '365d' },
 ));
+// Visualizador universal (public/viewer): leitores de PDF, planilha e Word, baixados só quando um
+// arquivo desses é aberto. Versão no endereço: cache para sempre.
+const VIEWER_LIBS = {
+    pdfjs: ['pdfjs-dist', 'build'],
+    xlsx: ['xlsx', 'dist'],
+    docx: ['docx-preview', 'dist'],
+    jszip: ['jszip', 'dist'],
+};
+const viewerLibs = {};
+for (const [name, [pkg, dir]] of Object.entries(VIEWER_LIBS)) {
+    const version = JSON.parse(fs.readFileSync(path.join(__dirname, 'node_modules', pkg, 'package.json'), 'utf8')).version;
+    viewerLibs[name] = `${BASE_PATH}/vendor/${name}/${version}`;
+    app.use(`${viewerLibs[name]}/`, express.static(path.join(__dirname, 'node_modules', pkg, dir), { immutable: true, maxAge: '365d' }));
+}
 
 // Routes
 app.get(BASE_PATH + '/login', (req, res) => {

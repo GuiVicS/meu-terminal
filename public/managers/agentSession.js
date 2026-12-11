@@ -22,7 +22,7 @@ import { watchEdgeBlur } from '../ui/edgeBlur.js';
 import { openFolderMenu } from '../ui/folderPicker.js';
 import { haptic } from '../ui/haptics.js';
 import { keepScreenOn } from '../ui/permissions.js';
-import { openFileViewer, viewerKind } from '../agent/fileViewer.js';
+import { openFileViewer } from '../agent/fileViewer.js';
 import { locateFile } from '../agent/locateFile.js';
 import { permissionTitle } from '../agent/permissionDoc.js';
 import { agentIconName, agentIdFromName } from '../ui/agent-logos.js';
@@ -939,7 +939,7 @@ export default class AgentSession {
     }
 
     showFile(full) {
-        if (!viewerKind(full)) return this.openInFiles(full);
+        // Todo arquivo abre no visualizador universal (os sem prévia mostram a capa com Baixar)
         return openFileViewer({
             path: full,
             onOpenInFiles: p => this.openInFiles(p),

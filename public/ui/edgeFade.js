@@ -95,7 +95,7 @@ export function attachEdgeFade(el, { read = atScroller(el), scroller = el, obser
 }
 
 // Áreas roláveis que nascem e somem com as telas. O navegador embutido fica de fora
-const SCROLL_AREAS = '.fm-list, .nt-list, .nt-write, .st-page, .st-index, .admin-main, .ag-viewer-body:not(.is-frame), .cp-list, .fp-list, .ag-side';
+const SCROLL_AREAS = '.fm-list, .nt-list, .nt-write, .st-page, .st-index, .admin-main, .uv-code, .uv-doc-scroll, .cp-list, .fp-list, .ag-side';
 
 let watching = false;
 

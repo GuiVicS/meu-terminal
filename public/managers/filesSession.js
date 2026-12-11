@@ -13,8 +13,9 @@
  * Tipos, ícones e nomes cortados no meio vêm de fileTypes.js (uma fonte para todas as telas).
  */
 import { viewerKind } from '../agent/fileViewer.js';
+import { openViewer, closeViewer, isViewerOpen } from '../viewer/viewer.js';
 import { renderMarkdown } from '../agent/markdown.js';
-import { highlightIn, highlightFile, onCodeClick } from '../agent/codeblock.js';
+import { highlightFile } from '../agent/codeblock.js';
 import { cleanPath, looksLikePath } from '../ui/pathInput.js';
 import { STATE, SESSION_COLORS } from './session.js';
 import StorageManager from './storage.js';
@@ -37,7 +38,6 @@ const UPLOAD_CONCURRENCY = 2;
 const THUMB_MAX = 15 * 1024 * 1024;
 const PREVIEW_TEXT_MAX = 100 * 1024;
 const VIRTUAL_MIN = 500; // pastas maiores que isso só desenham as linhas à vista
-const CODE_LINES_MAX = 50000;
 const isDesktop = () => document.documentElement.hasAttribute('data-desktop');
 const isIphone = () => document.documentElement.hasAttribute('data-iphone');
 const WJ = '\u2060'; // word joiner: o nome não quebra no hífen
@@ -133,45 +133,9 @@ function formatDate(ms) {
     return fullDateFormat.format(d);
 }
 const fullDate = ms => (ms ? new Date(ms).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
-function formatDuration(sec) {
-    if (!Number.isFinite(sec)) return '';
-    const s = Math.round(sec);
-    const h = Math.floor(s / 3600);
-    const m = Math.floor((s % 3600) / 60);
-    const r = String(s % 60).padStart(2, '0');
-    return h ? `${h}:${String(m).padStart(2, '0')}:${r}` : `${m}:${r}`;
-}
-
 const collator = new Intl.Collator('pt-BR', { numeric: true, sensitivity: 'base' });
 const SORTS = [['name', 'Nome'], ['mtime', 'Data de modificação'], ['size', 'Tamanho'], ['type', 'Tipo']];
 const SORT_SHORT = { name: 'Nome', mtime: 'Data', size: 'Tamanho', type: 'Tipo' };
-
-/** Divide o HTML do highlight.js em linhas, fechando e reabrindo os <span> em cada quebra. */
-function splitHighlighted(html) {
-    const lines = [];
-    const stack = [];
-    let cur = '';
-    html.replace(/(<span[^>]*>)|(<\/span>)|([^<]+)/g, (m, open, close, text) => {
-        if (open) {
-            stack.push(open);
-            cur += open;
-        } else if (close) {
-            stack.pop();
-            cur += close;
-        } else {
-            text.split('\n').forEach((part, i) => {
-                if (i > 0) {
-                    lines.push(cur + '</span>'.repeat(stack.length));
-                    cur = stack.join('');
-                }
-                cur += part;
-            });
-        }
-        return '';
-    });
-    lines.push(cur);
-    return lines;
-}
 
 /** Shared by every files tab: copy/cut clipboard, favorites, sources. */
 const shared = {
@@ -266,7 +230,6 @@ export default class FilesSession {
         this.skeleton = false;
         this.error = null;
         this.uploads = [];
-        this.viewer = null;
         this.undoStack = [];
         this.trashCount = 0;
         this.detailSeq = 0;
@@ -438,7 +401,6 @@ export default class FilesSession {
                     <div class="fm-sr" role="status" aria-live="polite"></div>
                 </div>
                 <aside class="fm-details" aria-label="Detalhes"></aside>
-                <div class="fm-viewer" hidden role="dialog" aria-modal="false"></div>
                 <input type="file" class="fm-file-input" multiple hidden>
             </div>`;
         const q = sel => this.panel.querySelector(sel);
@@ -469,7 +431,6 @@ export default class FilesSession {
             fab: q('.fm-fab'),
             uploads: q('.fm-uploads'),
             drop: q('.fm-drop'),
-            viewer: q('.fm-viewer'),
             status: q('.fm-status'),
             live: q('.fm-sr'),
             details: q('.fm-details'),
@@ -522,8 +483,7 @@ export default class FilesSession {
 
     focus() {
         if (coarse() || !this.el) return;
-        if (this.viewer?.editor) this.viewer.editor.focus({ preventScroll: true });
-        else this.el.list.focus({ preventScroll: true });
+        if (!isViewerOpen()) this.el.list.focus({ preventScroll: true });
     }
 
     applySettings() { /* uses the app theme via CSS */ }
@@ -2306,7 +2266,7 @@ export default class FilesSession {
 
     bindKeyboard() {
         this.panel.addEventListener('keydown', e => {
-            if (this.viewer) return this.onViewerKey(e);
+            if (isViewerOpen()) return undefined;
             if (e.target.closest('input, textarea, dialog, .fm-side')) return undefined;
             const mod = e.ctrlKey || e.metaKey;
             const i = this.cursor;
@@ -3134,600 +3094,45 @@ export default class FilesSession {
     }
 
     /**
-     * Uma barra só para todos os tipos: ← nome (tamanho · data) [modo] [Editar/Salvar] [quebra]
-     * Baixar · Nova aba · Copiar caminho · ⋮. Esc fecha.
+     * Abre no visualizador universal (public/viewer/viewer.js), o mesmo do chat: uma janela só,
+     * com X, para qualquer tipo. Anterior/próximo passa pelas mídias da pasta; o ⋯ traz Renomear,
+     * Propriedades e Lixeira daqui.
      */
     async openViewer(entry, { asText = false, run = false, edit = false } = {}) {
-        if (this.viewer && !(await this.closeViewer({ keepFocus: true }))) return;
-        const cat = asText ? 'text' : categoryOf(entry);
-        const textual = asText || TEXT_CATEGORIES.has(cat) || cat === 'unknown' || TEXTLIKE_EXT.has(extOf(entry.name));
-        const isHtml = this.canRun(entry);
-        const isMd = cat === 'markdown' && !asText;
-        const v = {
-            entry, cat, dirty: false, editor: null, text: null, wrap: prefs.get('files-wrap', true),
-            view: isHtml ? (run ? 'run' : 'code') : isMd ? 'preview' : 'code', editing: false,
-        };
-        this.viewer = v;
-        const el = this.el.viewer;
-        const phone = this.mode === 'phone';
-        el.hidden = false;
-        el.setAttribute('aria-label', entry.name);
-        el.dataset.cat = cat;
-        this.el.root.classList.add('viewing');
-        const tabs = isHtml ? [['run', 'play', 'Executar'], ['code', 'codeXml', 'Código']] : isMd ? [['preview', 'eye', 'Prévia'], ['code', 'codeXml', 'Código']] : null;
-        const fi = fileIcon(entry, { size: 18 });
-        el.innerHTML = `
-            <div class="fm-viewer-bar">
-                <button type="button" class="icon-btn" data-v="close" aria-label="Fechar (Esc)" title="Fechar (Esc)">${icon('arrowLeft', 20)}</button>
-                <span class="fm-viewer-ic ${fi.cls}">${fi.svg}</span>
-                <div class="fm-viewer-title"><span class="fm-viewer-name"></span><small class="fm-viewer-meta"></small></div>
-                ${tabs ? `<span class="fm-viewer-tabs" role="group" aria-label="Modo de ver">${tabs.map(([k, ic, label]) => `<button type="button" data-view="${k}" aria-pressed="${v.view === k}">${icon(ic, 14)}<span>${label}</span></button>`).join('')}</span>` : ''}
-                <span class="fm-viewer-actions">
-                    <button type="button" class="btn btn-primary btn-sm fm-save" data-v="save" hidden>${icon('save', 15)} Salvar</button>
-                    <button type="button" class="btn-x fm-edit" data-v="edit" hidden aria-pressed="false" title="Editar o arquivo">${icon('pencil', 15)}<span>Editar</span></button>
-                    <button type="button" class="icon-btn" data-v="wrap" hidden aria-pressed="${v.wrap}" aria-label="Quebrar linhas longas" title="Quebrar linhas longas">${icon('wrapText', 18)}</button>
-                    <button type="button" class="icon-btn" data-v="download" aria-label="Baixar" title="Baixar">${icon('download', 18)}</button>
-                    ${phone ? '' : `<button type="button" class="icon-btn" data-v="tab" aria-label="Abrir em nova aba" title="Abrir em nova aba">${icon('externalLink', 18)}</button>
-                    <button type="button" class="icon-btn" data-v="path" aria-label="Copiar caminho" title="Copiar caminho">${icon('link', 18)}</button>`}
-                    <button type="button" class="icon-btn" data-v="more" aria-label="Mais ações" title="Mais ações">${icon('more', 18)}</button>
-                </span>
-            </div>
-            <div class="fm-viewer-body" tabindex="-1"></div>
-            <button type="button" class="fm-nav prev" data-v="prev" aria-label="Anterior" title="Anterior (←)" hidden>${icon('chevronLeft', 26)}</button>
-            <button type="button" class="fm-nav next" data-v="next" aria-label="Próximo" title="Próximo (→)" hidden>${icon('chevronRight', 26)}</button>`;
-        el.querySelector('.fm-viewer-name').textContent = entry.name;
-        el.querySelector('.fm-viewer-name').title = entry.name;
-        this.updateViewerMeta();
-        el.onclick = e => {
-            if (onCodeClick(e)) return;
-            const tab = e.target.closest('[data-view]');
-            if (tab) {
-                this.setViewerView(tab.dataset.view);
-                return;
-            }
-            const btn = e.target.closest('[data-v]');
-            if (!btn) return;
-            const act = btn.dataset.v;
-            if (act === 'close') this.closeViewer().then(ok => ok && this.focus());
-            else if (act === 'save') this.saveText();
-            else if (act === 'edit') this.toggleEdit();
-            else if (act === 'wrap') {
-                v.wrap = !v.wrap;
-                prefs.set('files-wrap', v.wrap);
-                btn.setAttribute('aria-pressed', String(v.wrap));
-                if (v.editor) v.editor.wrap = v.wrap ? 'soft' : 'off';
-                el.querySelector('.fm-code')?.classList.toggle('wrap', v.wrap);
-            } else if (act === 'download') this.download([entry]);
-            else if (act === 'tab') window.open(this.rawUrl(entry), '_blank', 'noopener');
-            else if (act === 'path') this.copyPath(entry);
-            else if (act === 'more') this.openViewerMenu(btn);
-            else if (act === 'prev' || act === 'next') this.stepViewer(act === 'next' ? 1 : -1);
-        };
-
-        const body = el.querySelector('.fm-viewer-body');
-        const siblings = this.mediaSiblings(entry);
-        if (siblings.length > 1) el.querySelectorAll('.fm-nav').forEach(b => { b.hidden = false; });
+        if (!entry || entry.type === 'dir') return;
+        const toFile = e => ({ path: e.path, name: e.name, source: e.source, size: e.size, mtime: e.mtime });
         const local = entry.source === 'local';
-
-        if (cat === 'image') this.showImage(body, entry);
-        else if (cat === 'video' || cat === 'audio') this.showMedia(body, entry, cat);
-        else if (cat === 'pdf') {
-            if (coarse() || !local) {
-                this.showCover(body, entry, 'Celulares não mostram PDF dentro da página: abra no leitor do aparelho.', [
-                    { label: 'Abrir o PDF', icon: 'externalLink', primary: true, run: () => window.open(this.rawUrl(entry), '_blank', 'noopener') },
-                    { label: 'Baixar', icon: 'download', run: () => this.download([entry]) },
-                ]);
-            } else {
-                // Sem a barra do leitor do navegador: a nossa já tem baixar, nova aba e o resto
-                body.classList.add('is-frame');
-                body.innerHTML = `<iframe class="fm-pdf" title="${esc(entry.name)}" src="${esc(this.rawUrl(entry))}#toolbar=0&navpanes=0&view=FitH"></iframe>`;
-            }
-        } else if (isHtml || textual) {
-            await this.loadText(entry, { forced: asText, edit });
-        } else {
-            this.showCover(body, entry, 'Sem prévia para este tipo de arquivo.', [
-                { label: 'Baixar', icon: 'download', primary: true, run: () => this.download([entry]) },
-                { label: 'Abrir como texto', icon: 'fileText', run: () => this.openViewer(entry, { asText: true }) },
-            ]);
-        }
-        if (!v.editor && !coarse()) el.querySelector('[data-v="close"]').focus({ preventScroll: true, focusVisible: false });
-    }
-
-    /** Capa: ícone grande, nome, tipo e tamanho, e as ações possíveis. */
-    showCover(body, entry, text, buttons = []) {
-        const fi = fileIcon(entry, { size: 72 });
-        body.classList.remove('is-frame');
-        body.innerHTML = `<div class="fm-cover"><span class="fm-cover-art ${fi.cls}">${fi.svg}</span>
-            <h3></h3><p class="fm-cover-meta">${esc([typeLabel(entry), formatSize(entry.size)].filter(Boolean).join(' · '))}</p>
-            ${text ? `<p class="fm-cover-text">${esc(text)}</p>` : ''}<div class="fm-empty-actions"></div></div>`;
-        body.querySelector('h3').textContent = entry.name;
-        const row = body.querySelector('.fm-empty-actions');
-        buttons.forEach(b => {
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = `btn ${b.primary ? 'btn-primary' : 'btn-ghost'}`;
-            btn.innerHTML = `${b.icon ? icon(b.icon, 16) : ''}<span></span>`;
-            btn.querySelector('span').textContent = b.label;
-            btn.addEventListener('click', b.run);
-            row.appendChild(btn);
+        const byPath = new Map(this.visible.map(e => [e.path, e]));
+        await openViewer(toFile(entry), {
+            asText, edit, view: this.canRun(entry) ? (run ? 'run' : 'code') : undefined,
+            siblings: this.mediaSiblings(entry).map(toFile),
+            host: {
+                openInFiles: null,
+                onSaved: () => this.refresh({ quiet: true }),
+                onClose: file => {
+                    const i = this.visible.findIndex(e => e.path === file.path);
+                    if (i >= 0) {
+                        this.cursor = i;
+                        this.renderSelection();
+                        this.scrollToIndex(i);
+                    }
+                    this.focus();
+                },
+                menu: file => {
+                    const e = byPath.get(file.path) || { ...entry, ...file };
+                    return [
+                        { label: 'Renomear', icon: 'pencil', run: async () => { if (await closeViewer()) this.rename(e); } },
+                        { label: 'Propriedades', icon: 'info', run: () => this.properties(e) },
+                        'separator',
+                        { label: local ? 'Mover para a Lixeira' : 'Excluir', icon: 'trash', danger: true, run: async () => { if (await closeViewer()) this.remove([e]); } },
+                    ];
+                },
+            },
         });
     }
 
-    viewerMessage(text, buttons = []) {
-        const body = this.el.viewer.querySelector('.fm-viewer-body');
-        if (!body || !this.viewer) return;
-        this.showCover(body, this.viewer.entry, text, buttons);
-    }
-
-    /** Imagem: ajustar à tela, zoom (roda, pinça, botões, duplo clique), arrastar e fundo xadrez. */
-    showImage(body, entry) {
-        const alpha = ['png', 'svg', 'gif', 'webp', 'avif', 'ico'].includes(extOf(entry.name));
-        body.innerHTML = `<div class="fm-stage${alpha ? ' checker' : ''}"><img alt="" draggable="false"></div>
-            <div class="fm-zoombar" role="group" aria-label="Zoom">
-                <button type="button" class="icon-btn" data-z="out" aria-label="Diminuir zoom">${icon('minus', 16)}</button>
-                <button type="button" class="fm-zoom-pct" data-z="fit" aria-label="Ajustar à tela">100%</button>
-                <button type="button" class="icon-btn" data-z="in" aria-label="Aumentar zoom">${icon('plus', 16)}</button>
-            </div>`;
-        const stage = body.querySelector('.fm-stage');
-        const img = stage.querySelector('img');
-        const pct = body.querySelector('.fm-zoom-pct');
-        img.alt = entry.name;
-        const z = { s: 1, x: 0, y: 0, fit: 1, fitted: true };
-        const apply = () => {
-            img.style.transform = `translate(${z.x}px, ${z.y}px) scale(${z.s})`;
-            pct.textContent = `${Math.round(z.s * 100)}%`;
-            stage.classList.toggle('zoomed', !z.fitted);
-            this.viewer && (this.viewer.zoomed = !z.fitted);
-        };
-        const fit = () => {
-            const w = img.naturalWidth || 1;
-            const h = img.naturalHeight || 1;
-            const W = stage.clientWidth;
-            const H = stage.clientHeight;
-            z.fit = Math.min(1, W / w, H / h);
-            z.s = z.fit;
-            z.x = (W - w * z.s) / 2;
-            z.y = (H - h * z.s) / 2;
-            z.fitted = true;
-            apply();
-        };
-        const zoomAt = (factor, cx = stage.clientWidth / 2, cy = stage.clientHeight / 2) => {
-            const next = Math.min(16, Math.max(z.fit * 0.5, z.s * factor));
-            z.x = cx - ((cx - z.x) * next) / z.s;
-            z.y = cy - ((cy - z.y) * next) / z.s;
-            z.s = next;
-            z.fitted = Math.abs(z.s - z.fit) < 0.001;
-            if (z.fitted) fit();
-            else apply();
-        };
-        img.addEventListener('load', fit);
-        img.addEventListener('error', () => this.viewerMessage('Não foi possível mostrar esta imagem.', [{ label: 'Baixar', icon: 'download', primary: true, run: () => this.download([entry]) }]));
-        img.src = this.rawUrl(entry, { render: extOf(entry.name) === 'svg' ? 1 : undefined });
-        const ro = new ResizeObserver(() => { if (z.fitted && img.naturalWidth) fit(); });
-        ro.observe(stage);
-        this.viewer.cleanup = () => ro.disconnect();
-        body.querySelector('.fm-zoombar').addEventListener('click', e => {
-            const b = e.target.closest('[data-z]');
-            if (!b) return;
-            if (b.dataset.z === 'fit') return z.fitted ? zoomAt(1 / z.s) : fit();
-            zoomAt(b.dataset.z === 'in' ? 1.4 : 1 / 1.4);
-            return undefined;
-        });
-        stage.addEventListener('wheel', e => {
-            e.preventDefault();
-            const r = stage.getBoundingClientRect();
-            zoomAt(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0025)), e.clientX - r.left, e.clientY - r.top);
-        }, { passive: false });
-        stage.addEventListener('dblclick', e => {
-            const r = stage.getBoundingClientRect();
-            if (z.fitted) zoomAt(Math.max(2, 1 / z.s), e.clientX - r.left, e.clientY - r.top);
-            else fit();
-        });
-        // Arrastar (um dedo / mouse) e pinça (dois dedos)
-        const pts = new Map();
-        let last = null;
-        stage.addEventListener('pointerdown', e => {
-            stage.setPointerCapture(e.pointerId);
-            pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-            last = null;
-        });
-        stage.addEventListener('pointermove', e => {
-            if (!pts.has(e.pointerId)) return;
-            const prev = pts.get(e.pointerId);
-            pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-            if (pts.size === 2) {
-                const [a, b] = [...pts.values()];
-                const d = Math.hypot(a.x - b.x, a.y - b.y);
-                const r = stage.getBoundingClientRect();
-                if (last) zoomAt(d / last, (a.x + b.x) / 2 - r.left, (a.y + b.y) / 2 - r.top);
-                last = d;
-            } else if (!z.fitted) {
-                z.x += e.clientX - prev.x;
-                z.y += e.clientY - prev.y;
-                apply();
-            }
-        });
-        const up = e => {
-            pts.delete(e.pointerId);
-            if (pts.size < 2) last = null;
-        };
-        stage.addEventListener('pointerup', up);
-        stage.addEventListener('pointercancel', up);
-        this.bindSwipe(stage, () => z.fitted);
-    }
-
-    /** Áudio com capa e player próprio; vídeo com os controles do navegador. Os dois com velocidade. */
-    showMedia(body, entry, cat) {
-        const fi = fileIcon(entry, { size: 64 });
-        const speeds = `<span class="fm-speed" role="group" aria-label="Velocidade">${[1, 1.5, 2].map(s => `<button type="button" data-speed="${s}" aria-pressed="${s === 1}">${String(s).replace('.', ',')}x</button>`).join('')}</span>`;
-        if (cat === 'video') {
-            body.innerHTML = `<div class="fm-video"><video controls playsinline preload="metadata"></video><div class="fm-media-bar">${speeds}</div></div>`;
-        } else {
-            body.innerHTML = `<div class="fm-player">
-                <span class="fm-player-art ${fi.cls}">${fi.svg}</span>
-                <h3 class="fm-player-name"></h3>
-                <p class="fm-player-meta">${esc(typeLabel(entry))} · ${esc(formatSize(entry.size))}<span class="fm-player-dur"></span></p>
-                <audio preload="metadata"></audio>
-                <input type="range" class="fm-seek" min="0" max="1000" value="0" step="1" aria-label="Posição">
-                <div class="fm-player-times"><span class="fm-t-cur">0:00</span><span class="fm-t-dur">–:––</span></div>
-                <div class="fm-player-controls">
-                    <button type="button" class="icon-btn" data-p="back" aria-label="Voltar 10 segundos">${icon('undo-2', 20)}</button>
-                    <button type="button" class="fm-play-btn" data-p="play" aria-label="Tocar">${icon('play', 26)}</button>
-                    <button type="button" class="icon-btn" data-p="fwd" aria-label="Avançar 10 segundos">${icon('undo-2', 20)}</button>
-                </div>
-                ${speeds}
-            </div>`;
-            body.querySelector('.fm-player-name').textContent = entry.name;
-            body.querySelector('[data-p="fwd"] svg').style.transform = 'scaleX(-1)';
-        }
-        const media = body.querySelector(cat);
-        media.src = this.rawUrl(entry);
-        media.addEventListener('error', () => this.viewerMessage('O navegador não consegue tocar este formato. Baixe o arquivo.', [{ label: 'Baixar', icon: 'download', primary: true, run: () => this.download([entry]) }]));
-        body.addEventListener('click', e => {
-            const sp = e.target.closest('[data-speed]');
-            if (sp) {
-                media.playbackRate = Number(sp.dataset.speed);
-                body.querySelectorAll('[data-speed]').forEach(b => b.setAttribute('aria-pressed', String(b === sp)));
-                return;
-            }
-            const p = e.target.closest('[data-p]');
-            if (!p) return;
-            if (p.dataset.p === 'play') {
-                if (media.paused) media.play().catch(() => {});
-                else media.pause();
-            } else media.currentTime = Math.max(0, Math.min(media.duration || 0, media.currentTime + (p.dataset.p === 'fwd' ? 10 : -10)));
-        });
-        if (cat === 'audio') {
-            const seek = body.querySelector('.fm-seek');
-            const play = body.querySelector('[data-p="play"]');
-            const sync = () => {
-                play.innerHTML = icon(media.paused ? 'play' : 'pause', 26);
-                play.setAttribute('aria-label', media.paused ? 'Tocar' : 'Pausar');
-            };
-            media.addEventListener('loadedmetadata', () => {
-                body.querySelector('.fm-t-dur').textContent = formatDuration(media.duration);
-                body.querySelector('.fm-player-dur').textContent = ` · ${formatDuration(media.duration)}`;
-            });
-            media.addEventListener('timeupdate', () => {
-                body.querySelector('.fm-t-cur').textContent = formatDuration(media.currentTime);
-                if (media.duration && !seek.matches(':active')) seek.value = String(Math.round((media.currentTime / media.duration) * 1000));
-                seek.style.setProperty('--p', `${(seek.value / 10).toFixed(1)}%`);
-            });
-            seek.addEventListener('input', () => {
-                if (media.duration) media.currentTime = (seek.value / 1000) * media.duration;
-                seek.style.setProperty('--p', `${(seek.value / 10).toFixed(1)}%`);
-            });
-            media.addEventListener('play', sync);
-            media.addEventListener('pause', sync);
-        }
-        this.bindSwipe(body);
-    }
-
-    async loadText(entry, { forced = false, edit = false } = {}) {
-        const v = this.viewer;
-        const body = this.el.viewer.querySelector('.fm-viewer-body');
-        body.innerHTML = `<div class="fm-cover">${icon('loader', 26)}<p class="fm-cover-text">Abrindo…</p></div>`;
-        let data;
-        try {
-            data = await request('GET', 'text', { params: { source: entry.source, path: entry.path } });
-        } catch (e) {
-            if (this.viewer === v) this.viewerMessage(e.message, [{ label: 'Baixar', icon: 'download', run: () => this.download([entry]) }]);
-            return;
-        }
-        if (this.viewer !== v) return;
-        if (data.text === null) {
-            this.viewerMessage(data.reason === 'big'
-                ? `Arquivo grande demais para abrir aqui (${formatSize(data.size)}; limite 2 MB).`
-                : forced ? 'Este arquivo é binário (não é texto).' : 'Sem prévia para este tipo de arquivo.', [
-                { label: 'Baixar', icon: 'download', primary: true, run: () => this.download([entry]) },
-            ]);
-            return;
-        }
-        v.mtime = data.mtime;
-        v.text = data.text;
-        this.el.viewer.querySelector('[data-v="edit"]').hidden = false;
-        if (edit) this.toggleEdit(true);
-        else await this.showTextView();
-    }
-
-    setViewerView(view) {
-        const v = this.viewer;
-        if (!v || v.view === view) return;
-        if (v.editing) {
-            // Sai da edição para ver a prévia com o que foi digitado (ainda não salvo)
-            v.text = v.editor.value;
-            v.editing = false;
-            v.editor = null;
-            this.el.viewer.querySelector('[data-v="edit"]').setAttribute('aria-pressed', 'false');
-        }
-        v.view = view;
-        this.el.viewer.querySelectorAll('[data-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === view)));
-        this.showTextView();
-    }
-
-    /** Leitura: Markdown formatado, página rodando ou código colorido com números de linha. */
-    async showTextView() {
-        const v = this.viewer;
-        if (!v) return;
-        const el = this.el.viewer;
-        const body = el.querySelector('.fm-viewer-body');
-        const wrapBtn = el.querySelector('[data-v="wrap"]');
-        body.classList.remove('is-frame');
-        wrapBtn.hidden = v.view !== 'code';
-        if (v.view === 'run') {
-            body.classList.add('is-frame');
-            body.innerHTML = `<div class="fm-cover">${icon('loader', 26)}<p class="fm-cover-text">Abrindo a página…</p></div>`;
-            try {
-                const r = await fetch(`${basePath()}/api/files/preview-link`, {
-                    method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: v.entry.path }),
-                });
-                const data = await r.json().catch(() => ({}));
-                if (!r.ok) throw new Error(data.error || `Erro ${r.status}`);
-                if (this.viewer !== v || v.view !== 'run') return;
-                if (v.dirty) toast('Mostrando a última versão salva. Salve para ver as mudanças.');
-                body.innerHTML = `<iframe class="fm-pdf" title="${esc(v.entry.name)}" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads" referrerpolicy="no-referrer"></iframe>`;
-                body.querySelector('iframe').src = data.url;
-            } catch (e) {
-                if (this.viewer === v) this.viewerMessage(`Não deu para executar: ${e.message}`);
-            }
-            return;
-        }
-        if (v.view === 'preview') {
-            const dir = this.parentOf(v.entry);
-            body.innerHTML = `<article class="ag-viewer-doc md fm-doc">${renderMarkdown(withLocalImages(v.text, dir, this))}</article>`;
-            highlightIn(body);
-            return;
-        }
-        const lines = v.text.split('\n');
-        if (lines.length > 1 && lines.at(-1) === '') lines.pop(); // a quebra final não vira uma linha vazia
-        if (lines.length > CODE_LINES_MAX) {
-            body.innerHTML = '<pre class="fm-plain"></pre>';
-            body.firstChild.textContent = v.text;
-            return;
-        }
-        const plain = lines.map(esc);
-        body.innerHTML = `<div class="fm-code${v.wrap ? ' wrap' : ''}" style="--ln-w:${String(lines.length).length + 1}ch"><ol>${plain.map(l => `<li><code>${l || ' '}</code></li>`).join('')}</ol></div>`;
-        const html = await highlightFile(v.text, v.entry.name);
-        if (!html || this.viewer !== v || v.view !== 'code' || v.editing) return;
-        const colored = splitHighlighted(html);
-        if (colored.length === lines.length + 1 && colored.at(-1) === '') colored.pop();
-        const ol = body.querySelector('.fm-code ol');
-        if (ol && colored.length === lines.length) {
-            ol.innerHTML = colored.map(l => `<li><code class="hljs">${l || ' '}</code></li>`).join('');
-        }
-    }
-
-    /** "Editar" é explícito: abre o editor; de novo, volta à leitura (pergunta se há algo não salvo). */
-    async toggleEdit(force) {
-        const v = this.viewer;
-        if (!v || v.text == null) return;
-        const btn = this.el.viewer.querySelector('[data-v="edit"]');
-        const on = force ?? !v.editing;
-        if (!on) {
-            if (v.dirty) {
-                const discard = await askConfirm({ title: 'Alterações não salvas', message: `Descartar as alterações em "${v.entry.name}"?`, confirm: 'Descartar', danger: true });
-                if (!discard) return;
-                this.setDirty(false);
-            }
-            v.editing = false;
-            v.editor = null;
-            btn.setAttribute('aria-pressed', 'false');
-            await this.showTextView();
-            return;
-        }
-        v.editing = true;
-        btn.setAttribute('aria-pressed', 'true');
-        const body = this.el.viewer.querySelector('.fm-viewer-body');
-        body.classList.remove('is-frame');
-        const editor = document.createElement('textarea');
-        editor.className = 'fm-editor mono';
-        editor.spellcheck = false;
-        editor.setAttribute('autocapitalize', 'off');
-        editor.setAttribute('autocorrect', 'off');
-        editor.setAttribute('aria-label', `Conteúdo de ${v.entry.name}`);
-        editor.wrap = v.wrap ? 'soft' : 'off';
-        editor.value = v.text;
-        editor.addEventListener('input', () => this.setDirty(true));
-        editor.addEventListener('keydown', e => {
-            // Tab indents instead of leaving the editor
-            if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey) {
-                e.preventDefault();
-                document.execCommand('insertText', false, '    ');
-            }
-        });
-        body.innerHTML = '';
-        body.appendChild(editor);
-        v.editor = editor;
-        // Editar mostra o código: as abas de prévia ficam em "Código"
-        v.view = 'code';
-        this.el.viewer.querySelectorAll('[data-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === 'code')));
-        const wrapBtn = this.el.viewer.querySelector('[data-v="wrap"]');
-        wrapBtn.hidden = false;
-        this.updateViewerMeta();
-        if (!coarse()) editor.focus({ preventScroll: true });
-        editor.setSelectionRange(0, 0);
-        editor.scrollTop = 0;
-    }
-
-    updateViewerMeta() {
-        const v = this.viewer;
-        if (!v) return;
-        const meta = this.el.viewer.querySelector('.fm-viewer-meta');
-        const lines = v.editor ? v.editor.value.split('\n').length : v.text != null ? v.text.split('\n').length : 0;
-        meta.textContent = [formatSize(v.entry.size), formatDate(v.entry.mtime), lines ? `${lines} linha${lines === 1 ? '' : 's'}` : '', v.dirty ? 'não salvo' : '']
-            .filter(Boolean).join(' · ');
-    }
-
-    setDirty(dirty) {
-        const v = this.viewer;
-        if (!v) return;
-        v.dirty = dirty;
-        this.el.viewer.querySelector('[data-v="save"]').hidden = !dirty;
-        this.el.viewer.classList.toggle('dirty', dirty);
-        this.updateViewerMeta();
-    }
-
-    async saveText({ force = false } = {}) {
-        const v = this.viewer;
-        if (!v?.editor) return false;
-        const btn = this.el.viewer.querySelector('[data-v="save"]');
-        btn.disabled = true;
-        try {
-            const info = await request('PUT', 'text', {
-                body: { source: v.entry.source, path: v.entry.path, text: v.editor.value, expectMtime: v.mtime, force },
-            });
-            v.mtime = info.mtime;
-            v.text = v.editor.value;
-            this.setDirty(false);
-            toast(`"${v.entry.name}" salvo.`);
-            this.refresh({ quiet: true });
-            return true;
-        } catch (e) {
-            if (e.status === 409) {
-                const overwrite = await askConfirm({
-                    title: 'O arquivo mudou',
-                    message: `${e.message} Salvar por cima mesmo assim?`,
-                    confirm: 'Salvar por cima',
-                    danger: true,
-                });
-                if (overwrite) return this.saveText({ force: true });
-            } else {
-                toast(e.message, { tone: 'error' });
-            }
-            return false;
-        } finally {
-            btn.disabled = false;
-        }
-    }
-
-    openViewerMenu(anchor) {
-        const v = this.viewer;
-        if (!v) return;
-        const e = v.entry;
-        const phone = this.mode === 'phone';
-        const local = e.source === 'local';
-        this.menu([
-            ...(v.editor ? [{ label: 'Salvar', icon: 'save', hint: phone ? '' : 'Ctrl+S', disabled: !v.dirty, run: () => this.saveText() }, 'separator'] : []),
-            ...(phone ? [
-                { label: 'Abrir em nova aba', icon: 'externalLink', run: () => window.open(this.rawUrl(e), '_blank', 'noopener') },
-                { label: 'Copiar caminho', icon: 'link', run: () => this.copyPath(e) },
-            ] : []),
-            ...(v.text == null && !['image', 'video', 'audio'].includes(v.cat) ? [{ label: 'Abrir como texto', icon: 'fileText', run: () => this.openViewer(e, { asText: true }) }] : []),
-            { label: 'Renomear', icon: 'pencil', run: async () => {
-                if (await this.closeViewer()) this.rename(e);
-            } },
-            { label: 'Propriedades', icon: 'info', run: () => this.properties(e) },
-            'separator',
-            { label: local ? 'Mover para a Lixeira' : 'Excluir', icon: 'trash', danger: true, run: async () => {
-                if (await this.closeViewer()) this.remove([e]);
-            } },
-        ], { anchor, title: 'Ações do arquivo', header: phone ? this.itemHeader(e) : '' });
-    }
-
-    stepViewer(delta) {
-        const v = this.viewer;
-        if (!v) return;
-        const list = this.mediaSiblings(v.entry);
-        const i = list.findIndex(e => e.path === v.entry.path);
-        if (i < 0 || list.length < 2) return;
-        this.openViewer(list[(i + delta + list.length) % list.length]);
-    }
-
-    bindSwipe(body, allowed = () => true) {
-        let start = null;
-        body.addEventListener('touchstart', e => {
-            if (e.touches.length === 1 && allowed()) start = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() };
-            else start = null;
-        }, { passive: true });
-        body.addEventListener('touchend', e => {
-            if (!start) return;
-            const t = e.changedTouches[0];
-            const dx = t.clientX - start.x;
-            const dy = t.clientY - start.y;
-            if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5 && Date.now() - start.t < 600) this.stepViewer(dx < 0 ? 1 : -1);
-            start = null;
-        }, { passive: true });
-    }
-
-    /** Closes the viewer; asks first when there are unsaved changes. Returns false if kept open. */
-    async closeViewer({ keepFocus = false } = {}) {
-        const v = this.viewer;
-        if (!v) return true;
-        if (v.dirty) {
-            const discard = await askConfirm({
-                title: 'Alterações não salvas',
-                message: `Descartar as alterações em "${v.entry.name}"?`,
-                confirm: 'Descartar',
-                danger: true,
-            });
-            if (!discard) return false;
-        }
-        if (this.viewer !== v) return true;
-        this.viewer = null;
-        v.cleanup?.();
-        this.el.viewer.querySelectorAll('video, audio').forEach(m => m.pause());
-        this.el.viewer.hidden = true;
-        this.el.viewer.innerHTML = '';
-        this.el.root.classList.remove('viewing');
-        const i = this.visible.findIndex(e => e.path === v.entry.path);
-        if (i >= 0 && !keepFocus) {
-            this.cursor = i;
-            this.renderSelection();
-            this.scrollToIndex(i);
-        }
-        return true;
-    }
-
-    onViewerKey(e) {
-        const mod = e.ctrlKey || e.metaKey;
-        if (mod && e.key.toLowerCase() === 's') {
-            e.preventDefault();
-            e.stopPropagation();
-            this.saveText();
-            return;
-        }
-        if (e.target.closest('textarea, input')) {
-            if (e.key === 'Escape' && !this.viewer?.dirty) {
-                e.preventDefault();
-                this.closeViewer().then(ok => ok && this.focus());
-            }
-            return;
-        }
-        if (e.key === 'Escape') {
-            e.preventDefault();
-            this.closeViewer().then(ok => ok && this.focus());
-        } else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && !this.viewer?.zoomed) {
-            if (e.target.closest('video, audio')) return;
-            e.preventDefault();
-            this.stepViewer(e.key === 'ArrowRight' ? 1 : -1);
-        }
-    }
-
-    // ---------- interface shared with terminals ----------
-
-    /** Workspace "search" (Ctrl+F) on this tab. */
     openFind() {
-        if (this.viewer?.editor) return;
+        if (isViewerOpen()) return;
         this.openSearch();
     }
 
@@ -3768,7 +3173,6 @@ export default class FilesSession {
         shared.listeners.delete(this.onShared);
         window.removeEventListener('resize', this.onResize);
         this.thumbObserver?.disconnect();
-        this.viewer?.cleanup?.();
         this.uploads.forEach(u => u.xhr?.abort());
         if (this.ws) {
             this.ws.onclose = null;
@@ -3779,15 +3183,6 @@ export default class FilesSession {
 }
 
 /** Imagens com caminho relativo num Markdown: o app serve a partir da pasta do documento. */
-function withLocalImages(text, dir, session) {
-    return text.replace(/!\[([^\]\n]*)\]\(([^)\s]+)\)/g, (m, alt, url) => {
-        if (/^[a-z][a-z0-9+.-]*:|^\/\//i.test(url)) return m;
-        const full = url.startsWith('/') ? url : `${dir === '/' ? '' : dir}/${url.replace(/^\.\//, '')}`;
-        const src = session.rawUrl({ source: session.source, path: full }, { render: extOf(url) === 'svg' ? 1 : undefined });
-        return `![${alt}](${src.replace(/_/g, '%5F').replace(/\*/g, '%2A')})`;
-    });
-}
-
 function badName(name) {
     if (name === '.' || name === '..') return 'Nome inválido.';
     if (/[/\\]/.test(name)) return 'O nome não pode ter / ou \\.';
