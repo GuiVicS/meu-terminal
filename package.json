@@ -1,6 +1,6 @@
 {
   "name": "meuterminal",
-  "version": "2.35.0",
+  "version": "2.36.0",
   "description": "A stupidly simple web-based terminal emulator, with common tools and Starship enabled (via Docker)! 🚀",
   "main": "server.js",
   "engines": {
@@ -40,14 +40,18 @@
     "@xterm/xterm": "^5.5.0",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
+    "docx-preview": "^0.4.1",
     "dotenv": "^17.2.2",
     "express": "^5.1.0",
     "express-session": "^1.18.2",
+    "jszip": "^3.10.2",
     "node-pty": "^1.0.0",
+    "pdfjs-dist": "^6.5.438",
     "qrcode": "^1.5.4",
     "tiptap-markdown": "^0.9.0",
     "web-push": "^3.6.7",
-    "ws": "^8.18.3"
+    "ws": "^8.18.3",
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",
