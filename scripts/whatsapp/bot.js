@@ -8,6 +8,9 @@
  * *Agente* e têm o id guardado, e só elas são ignoradas. O que outros programas mandam pela API com o
  * mesmo número (ferramenta MCP da Evolution) é ignorado pelos ids em api-sent.js. Mensagens de outras
  * pessoas do grupo nunca são atendidas.
+ *
+ * No modo ouvir (padrão), o grupo é lido por listen.js: todos falam, o agente guarda tudo e só
+ * responde ao comando (-ia). Outras conversas (grupos ou privadas) podem ser ligadas em extraChats.
  */
 const fs = require('fs');
 const path = require('path');
@@ -15,12 +18,15 @@ const { EvolutionClient } = require('./evolution');
 const { MediaProcessor, describe } = require('./media');
 const { styleInstruction, SHORT_REMINDER, toWhatsApp, split, withMark, isBotText } = require('./format');
 const { readApiSentIds } = require('./api-sent');
+const { ChatListener } = require('./listen');
 
 const CONFIG_KEY = 'whatsapp-config';
 const STATE_KEY = 'whatsapp-state';
 const DEFAULTS = {
     enabled: false, url: '', apiKey: '', instance: '', groupId: '', groupName: '',
     pollMs: 3000, maxChars: 800, cwd: '', notifyMcp: true, python: '',
+    // Modo ouvir: guarda a conversa de todos e responde só ao comando (listen.js)
+    listenMode: true, trigger: '-ia', allowed: [], guestFull: false, extraChats: [],
 };
 const AGENT_ORDER = ['claude', 'codex', 'opencode', 'agy'];
 const FIRST_NOTICE_MS = 20000; // sem resposta em 20 s: avisa que está trabalhando
@@ -39,6 +45,16 @@ const MIME = {
     pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
 };
 
+const HELP_LISTEN = `*Modo ouvir* (estou guardando a conversa de todos)
+• *-ia* _[pedido]_ — leio tudo desde a minha última resposta e faço o pedido (sem pedido: analiso a conversa)
+• *-esquece* — apago o que guardei até aqui
+• *-liberar* / *-bloquear* — responda uma mensagem da pessoa (ou escreva o número) para deixar ou não ela usar o *-ia*
+• *-liberados* — quem pode me acionar
+• *-ouvindo* — o que guardei e a fila
+• *-modo* — alterna para "só eu" (respondo direto a cada mensagem sua)
+
+`;
+
 const HELP = `*Comandos*
 • *-novo* — abrir conversa (escolher agente e conta)
 • *-fechar* — encerrar a conversa
@@ -56,6 +72,9 @@ const HELP = `*Comandos*
 • *-help* — esta lista
 
 Aceito texto, áudio, imagem, vídeo, PDF, Word, Excel, PowerPoint e ZIP.`;
+
+/** Lista vinda da tela (texto com uma por linha/vírgula) ou do servidor (array). */
+const listOf = v => (Array.isArray(v) ? v : String(v || '').split(/[\n,;]+/)).map(x => (typeof x === 'string' ? x.trim() : x)).filter(Boolean);
 
 const fmtMin = ms => (ms < 60000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60000)} min`);
 
@@ -86,11 +105,15 @@ class WhatsAppBot {
         this.context = []; // modo contexto (imagens ficam só na memória)
         this.lastFull = '';
         this.lastTranscript = '';
+        this.listeners = new Map(); // conversas no modo ouvir (listen.js), por id
         this.status = { running: false, lastPollAt: null, lastError: null, connection: null };
         this.state = this.loadState();
         this.seen = new Set(this.state.seen || []);
         gateway.on('event', ev => {
-            try { this.onEvent(ev); } catch (e) { this.log('WhatsApp evento:', e.message); }
+            try {
+                for (const l of this.listeners.values()) if (l.onEvent(ev)) return;
+                this.onEvent(ev);
+            } catch (e) { this.log('WhatsApp evento:', e.message); }
         });
     }
 
@@ -106,7 +129,7 @@ class WhatsAppBot {
         return { ...rest, hasKey: !!apiKey, keyHint: apiKey ? `••••${apiKey.slice(-4)}` : '', status: this.status };
     }
 
-    updateConfig(patch = {}) {
+    updateConfig(patch = {}, { quiet = false } = {}) {
         const cur = this.config();
         const next = { ...cur };
         for (const k of ['url', 'instance', 'groupId', 'groupName', 'cwd', 'python']) {
@@ -118,6 +141,22 @@ class WhatsAppBot {
         if (patch.notifyMcp !== undefined) next.notifyMcp = !!patch.notifyMcp;
         if (patch.maxChars !== undefined) next.maxChars = Math.min(Math.max(Number(patch.maxChars) || 800, 200), 4000);
         if (patch.pollMs !== undefined) next.pollMs = Math.min(Math.max(Number(patch.pollMs) || 3000, 1500), 60000);
+        if (patch.listenMode !== undefined) next.listenMode = !!patch.listenMode;
+        if (patch.guestFull !== undefined) next.guestFull = !!patch.guestFull;
+        if (patch.trigger !== undefined) {
+            const t = String(patch.trigger || '').trim().toLowerCase();
+            if (!/^-[\p{L}\d]{1,15}$/u.test(t)) throw Object.assign(new Error('O comando começa com "-" e não tem espaços (ex.: -ia).'), { status: 400 });
+            next.trigger = t;
+        }
+        if (patch.allowed !== undefined) next.allowed = listOf(patch.allowed).map(a => (a.includes('@') ? a : a.replace(/\D/g, ''))).filter(Boolean);
+        if (patch.extraChats !== undefined) {
+            next.extraChats = listOf(patch.extraChats).map(c => {
+                const [id, ...name] = (typeof c === 'string' ? c : `${c.id}|${c.name || ''}`).split('|');
+                let jid = id.trim();
+                if (/^\+?[\d\s()-]{10,}$/.test(jid)) jid = `${jid.replace(/\D/g, '')}@s.whatsapp.net`; // número -> conversa privada
+                return { id: jid, name: name.join('|').trim() };
+            }).filter(c => /@(g\.us|s\.whatsapp\.net|lid)$/.test(c.id) && c.id !== next.groupId);
+        }
         if (next.enabled && (!next.url || !next.apiKey || !next.instance || !next.groupId)) {
             throw Object.assign(new Error('Para ligar, preencha endereço, chave, instância e grupo.'), { status: 400 });
         }
@@ -125,7 +164,8 @@ class WhatsAppBot {
         this.meta.set(CONFIG_KEY, JSON.stringify(next));
         // Grupo novo ou religado: só o que chegar daqui para frente é atendido
         if (groupChanged || (next.enabled && !cur.enabled)) this.saveState({ since: Math.floor(Date.now() / 1000) });
-        this.restart();
+        if (next.listenMode !== cur.listenMode) this.listenSwitched(next.listenMode);
+        if (!quiet) this.restart();
         return this.publicConfig();
     }
 
@@ -190,14 +230,91 @@ class WhatsAppBot {
         this.start();
     }
 
+    // ---------- modo ouvir ----------
+
+    /** Conversas lidas pelo ouvinte: o grupo principal (se no modo ouvir) e as extras. */
+    listenChats() {
+        const cfg = this.config();
+        const chats = [];
+        if (cfg.listenMode && cfg.groupId) chats.push({ id: cfg.groupId, name: cfg.groupName, main: true });
+        for (const c of cfg.extraChats || []) if (c.id && c.id !== cfg.groupId) chats.push({ id: c.id, name: c.name, main: false });
+        return chats;
+    }
+
+    listenerFor(chat) {
+        let l = this.listeners.get(chat.id);
+        if (!l) {
+            l = new ChatListener({ bot: this, chat });
+            this.listeners.set(chat.id, l);
+        }
+        l.chat = chat;
+        return l;
+    }
+
+    /** Liga/desliga o modo ouvir do grupo principal: cada modo só vê o que chegar depois. */
+    listenSwitched(on) {
+        const cfg = this.config();
+        if (on && cfg.groupId) this.listenerFor({ id: cfg.groupId, name: cfg.groupName, main: true }).resetSince();
+        else this.saveState({ since: Math.floor(Date.now() / 1000) });
+    }
+
+    setListenMode(on) {
+        this.updateConfig({ listenMode: on }, { quiet: true });
+    }
+
+    /** Comando do dono vindo do ouvinte (grupo principal), na mesma fila das mensagens. */
+    chainCommand(text) {
+        this.chain = this.chain.then(() => this.command(text)).catch(e => this.reply(`⚠️ ${e.message}`).catch(() => {}));
+        return this.chain;
+    }
+
+    /** Conversa do grupo principal para o -ia do dono: a aberta, ou abre uma em silêncio. */
+    async ensureSession() {
+        const row = this.state.stage === 'open' && this.session();
+        if (row) return row.id;
+        const agent = this.state.agent || 'claude';
+        let created = await this.gateway.openSession({ agent, cwd: this.cwd() });
+        if (this.state.account) created = await this.gateway.setAccount(created.id, this.state.account);
+        try { this.gateway.store.updateSession(created.id, { title: `👂 ${this.config().groupName || 'WhatsApp'}` }); } catch { /* só o nome */ }
+        const history = [{ id: created.id, agent, account: this.state.account || null, cwd: created.cwd, at: Date.now() }, ...(this.state.history || [])].slice(0, 15);
+        this.saveState({ stage: 'open', mode: 'chat', sessionId: created.id, agent, cwd: created.cwd, history, sentFirst: false });
+        return created.id;
+    }
+
     async poll() {
         if (this.polling) return;
         this.polling = true;
         const cfg = this.config();
         try {
-            const records = await this.client().recentMessages(cfg.groupId, 25);
+            const client = this.client();
+            if (!cfg.listenMode) await this.pollOwner(client, cfg);
+            for (const chat of this.listenChats()) {
+                // Menu do -novo aberto: as respostas numéricas do dono vão para o menu, não para o ouvinte
+                await this.listenerFor(chat).poll(client, chat.main && /^menu/.test(this.state.stage || '') ? r => this.menuAnswer(r) : null);
+            }
             this.status.lastPollAt = Date.now();
             this.status.lastError = null;
+        } catch (e) {
+            this.status.lastError = e.message;
+        } finally {
+            this.polling = false;
+        }
+    }
+
+    /** Mensagem do dono enquanto o menu está aberto: true se foi para o menu. */
+    menuAnswer(r) {
+        if (!r.key?.fromMe) return false;
+        const info = describe(r);
+        const text = (info.text || '').trim();
+        if (info.kind !== 'text' || !(/^\d+$/.test(text) || /^-cancelar$/i.test(text))) return false;
+        this.chain = this.chain.then(() => this.handle(r, info)).catch(e => this.reply(`⚠️ ${e.message}`).catch(() => {}));
+        return true;
+    }
+
+    /** Modo "só eu": cada mensagem do dono vai direto ao agente. */
+    async pollOwner(client, cfg) {
+        {
+            const records = await client.recentMessages(cfg.groupId, 25);
             const nowSec = Date.now() / 1000;
             const fresh = records
                 .filter(r => r?.key?.id && !this.seen.has(r.key.id) && Number(r.messageTimestamp) >= (this.state.since || 0))
@@ -216,36 +333,42 @@ class WhatsAppBot {
                 this.chain = this.chain.then(() => this.handle(r, info)).catch(e => this.reply(`⚠️ ${e.message}`).catch(() => {}));
             }
             if (ready.length) this.saveState({ since: Math.max(this.state.since || 0, ...ready.map(r => Number(r.messageTimestamp))) });
-        } catch (e) {
-            this.status.lastError = e.message;
-        } finally {
-            this.polling = false;
         }
     }
 
     // ---------- envio ----------
 
     async reply(text) {
-        const cfg = this.config();
-        const sent = await this.client().sendText(cfg.groupId, withMark(text));
+        return this.replyIn(this.config().groupId, text);
+    }
+
+    /** Texto para uma conversa (grupo principal ou do ouvinte), opcionalmente respondendo uma mensagem. */
+    async replyIn(chatId, text, { quoted = null } = {}) {
+        let sent;
+        try {
+            sent = await this.client().sendText(chatId, withMark(text), { quoted });
+        } catch (e) {
+            if (!quoted) throw e;
+            sent = await this.client().sendText(chatId, withMark(text)); // citação recusada: manda sem
+        }
         if (sent?.key?.id) this.sentIds.add(sent.key.id);
         if (this.sentIds.size > 500) this.sentIds = new Set([...this.sentIds].slice(-300));
         return sent;
     }
 
-    async sendFile(file, caption = '') {
+    async sendFile(file, caption = '', chatId = this.config().groupId) {
         const stat = fs.statSync(file);
         if (stat.size > SEND_FILE_MAX) throw new Error(`${path.basename(file)} tem ${Math.round(stat.size / 1048576)} MB (máx. 60 MB).`);
         const ext = path.extname(file).slice(1).toLowerCase();
         const mimetype = MIME[ext] || 'application/octet-stream';
         // Áudio vai como áudio de verdade (toca no próprio WhatsApp), não como documento
         if (mimetype.startsWith('audio/')) {
-            const sent = await this.client().sendAudio(this.config().groupId, fs.readFileSync(file).toString('base64'));
+            const sent = await this.client().sendAudio(chatId, fs.readFileSync(file).toString('base64'));
             if (sent?.key?.id) this.sentIds.add(sent.key.id);
             return;
         }
         const mediatype = /^image\/(png|jpeg|webp|gif)$/.test(mimetype) ? 'image' : /^video\/(mp4)$/.test(mimetype) ? 'video' : 'document';
-        const sent = await this.client().sendMedia(this.config().groupId, {
+        const sent = await this.client().sendMedia(chatId, {
             mediatype, mimetype, media: fs.readFileSync(file).toString('base64'), fileName: path.basename(file), caption: withMark(caption),
         });
         if (sent?.key?.id) this.sentIds.add(sent.key.id);
@@ -430,7 +553,11 @@ class WhatsAppBot {
         };
         switch (name) {
             case '-help': case '-ajuda': case '-h':
-                return this.reply(HELP);
+                return this.reply(this.config().listenMode ? `${HELP_LISTEN}${HELP}` : `${HELP}\n\n• *-modo* — volta a ouvir o grupo todo (*-ia* para me acionar)`);
+            case '-modo':
+                if (this.config().listenMode) return this.reply('Já estou no modo ouvir.');
+                this.setListenMode(true);
+                return this.reply(`👂 *Modo ouvir.* Guardo a conversa de todos e só respondo com *${this.config().trigger}* _[pedido]_. *-help* para os comandos.`);
             case '-novo': case '-abrir':
                 return this.showAgentMenu();
             case '-cancelar': {
@@ -594,14 +721,18 @@ class WhatsAppBot {
         const parts = split(toWhatsApp(full));
         for (const part of parts) await this.reply(`\n${part}`);
         if (stopReason === 'cancelled') await this.reply('⏹️ Interrompido.');
-        // Arquivos que o agente criou/alterou neste turno e citou na resposta
+        await this.sendFilesFrom(full, turn.startedAt);
+    }
+
+    /** Arquivos que o agente criou/alterou neste turno e citou na resposta. */
+    async sendFilesFrom(full, startedAt, chatId = this.config().groupId) {
         const files = [...new Set([...full.matchAll(FILE_RE)].map(m => m[1].trim()))].filter(f => {
             try {
                 const s = fs.statSync(f);
-                return s.isFile() && s.mtimeMs >= turn.startedAt - 5000 && s.size <= SEND_FILE_MAX;
+                return s.isFile() && s.mtimeMs >= startedAt - 5000 && s.size <= SEND_FILE_MAX;
             } catch { return false; }
         }).slice(0, MAX_FILES_BACK);
-        for (const f of files) await this.sendFile(f, path.basename(f)).catch(e => this.reply(`Não consegui mandar ${path.basename(f)}: ${e.message}`));
+        for (const f of files) await this.sendFile(f, path.basename(f), chatId).catch(e => this.replyIn(chatId, `Não consegui mandar ${path.basename(f)}: ${e.message}`));
     }
 }
 

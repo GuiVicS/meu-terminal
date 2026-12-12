@@ -26,7 +26,7 @@ import DesktopSidebar from './ui/desktopSidebar.js';
 import { openCommandPalette } from './ui/commandPalette.js';
 import { autoEnhanceSelects } from './ui/select.js';
 import AgentLaunch from './ui/agentLaunch.js';
-import { isHandset, isIphonePortrait, isPhoneScreen } from './ui/device.js';
+import { isCoarse, isHandset, isIphonePortrait, isPhoneScreen } from './ui/device.js';
 import { openSettingsSheet } from './ui/settingsSheet.js';
 import { toast } from './ui/toast.js';
 import { haptic } from './ui/haptics.js';
@@ -426,11 +426,19 @@ document.addEventListener('DOMContentLoaded', async () => {
     syncConvBtn();
 
     // ---------- desktop: barra lateral e atalhos (docs/PLANO-DESKTOP.md) ----------
+    // Tablet (toque) deitado também ganha o layout de PC, com ajustes para o dedo ([data-tablet])
     const isDesktopNow = () => !document.documentElement.hasAttribute('data-iphone')
-        && window.innerWidth >= 900 && !window.matchMedia('(pointer: coarse)').matches;
+        && window.innerWidth >= 900 && (!isCoarse() || window.innerWidth > window.innerHeight);
     const ensureSidebar = () => {
         const on = isDesktopNow();
+        const was = document.documentElement.hasAttribute('data-desktop');
         document.documentElement.toggleAttribute('data-desktop', on);
+        document.documentElement.toggleAttribute('data-tablet', on && isCoarse());
+        if (on !== was) {
+            // Girou o tablet: a lista lateral só aparece no chat, e o painel do agente se ajusta
+            if (on && sidebar) sidebar.syncActive();
+            syncConvBtn?.();
+        }
         watchTopbarHeight();
         watchScrollAreas();
         watchEdgeBlur();

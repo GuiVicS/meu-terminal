@@ -37,11 +37,14 @@
                 || (window.matchMedia('(pointer: coarse)').matches
                     && Math.min(window.screen.width || 0, window.screen.height || 0) < 720);
             if (isPhone) document.documentElement.setAttribute('data-iphone', '');
-            // Desktop (tela larga, mouse): barra lateral e chat como o Claude Desktop (ui/desktopSidebar.js)
-            if (!isPhone && window.innerWidth >= 900 && !window.matchMedia('(pointer: coarse)').matches) {
+            // Desktop (tela larga): barra lateral e chat como o Claude Desktop (ui/desktopSidebar.js).
+            // Com mouse, a partir de 900 px; tablet (toque), só deitado - em pé fica o layout de toque.
+            var coarse = window.matchMedia('(pointer: coarse)').matches;
+            if (!isPhone && window.innerWidth >= 900 && (!coarse || window.innerWidth > window.innerHeight)) {
                 document.documentElement.setAttribute('data-desktop', '');
+                if (coarse) document.documentElement.setAttribute('data-tablet', '');
                 document.documentElement.setAttribute('data-no-sidebar', ''); // a lista só aparece no chat
-                if (localStorage.getItem('meuterminal-sidebar-recolhida') === '1') document.documentElement.setAttribute('data-sidebar-collapsed', '');
+                if (localStorage.getItem('meuterminal-sidebar-recolhida') === '1' || (coarse && window.innerWidth < 1100)) document.documentElement.setAttribute('data-sidebar-collapsed', '');
             }
         })();
     </script>

@@ -30,7 +30,7 @@ test('caminho pode vir do ambiente', () => {
 
 function botWith(records, apiFile) {
     process.env.WHATSAPP_API_SENT_FILE = apiFile;
-    const store = {};
+    const store = { 'whatsapp-config': JSON.stringify({ listenMode: false }) }; // modo "só eu"
     const gateway = { on() {} };
     const meta = { get: k => store[k], set: (k, v) => { store[k] = v; } };
     const bot = new WhatsAppBot({ gateway, accounts: {}, meta, dataDir: os.tmpdir(), home: os.tmpdir() });

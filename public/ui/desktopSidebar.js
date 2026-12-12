@@ -3,7 +3,8 @@
  * Barra lateral do desktop (como a do Claude Desktop), com os mesmos hábitos da lista lateral do
  * celular: Nova conversa, busca, agentes, conversas abertas (bolinha online / círculo girando), Fixadas
  * e Recentes, menu da conversa (clique direito ou "⋯"), e a conta no pé. Só aparece nas abas de agente.
- * Só existe no layout de desktop ([data-desktop]); recolhe com ⌘B / Ctrl+B.
+ * Só existe no layout de desktop ([data-desktop]), que inclui tablet deitado ([data-tablet]);
+ * recolhe com ⌘B / Ctrl+B ou pelo botão. No tablet estreito ela abre por cima do chat.
  */
 import { icon } from './icons.js';
 import { attachEdgeFade } from './edgeFade.js';
@@ -108,7 +109,8 @@ export default class DesktopSidebar {
         attachEdgeFade(this.el.querySelector('.dk-scroll'), { overlay: false }); // aqui é sombra, sem desfoque
         this.agentsEl = this.el.querySelector('.dk-agents');
         this.input = this.el.querySelector('.dk-search input');
-        this.setCollapsed(localStorage.getItem(COLLAPSED_KEY) === '1', false);
+        // Tablet estreito começa com a barra fechada (ela abriria por cima da conversa)
+        this.setCollapsed(localStorage.getItem(COLLAPSED_KEY) === '1' || this.overlay({ anyTab: true }), false);
         this.bind();
         this.loadAgents();
         this.refresh();
@@ -126,6 +128,17 @@ export default class DesktopSidebar {
     }
 
     toggle() { this.setCollapsed(!this.collapsed); }
+
+    /** Tablet com pouco espaço: a barra fica por cima do chat (CSS [data-tablet], < 1100 px). */
+    overlay({ anyTab = false } = {}) {
+        return document.documentElement.hasAttribute('data-tablet') && window.innerWidth < 1100
+            && (anyTab || !document.documentElement.hasAttribute('data-no-sidebar'));
+    }
+
+    /** Escolheu algo na barra por cima do chat: ela sai da frente (sem mudar a preferência salva). */
+    closeIfOverlay() {
+        if (this.overlay()) this.setCollapsed(true, false);
+    }
 
     focusSearch() {
         if (this.collapsed) this.setCollapsed(false);
@@ -339,12 +352,15 @@ export default class DesktopSidebar {
             const more = e.target.closest('[data-more]');
             const conv = e.target.closest('.dk-conv');
             if (more && conv) { e.stopPropagation(); return this.rowMenu(conv.dataset.key, more); }
-            if (conv) return this.pick(conv.dataset.key);
+            if (conv) {
+                this.closeIfOverlay();
+                return this.pick(conv.dataset.key);
+            }
             const agentBtn = e.target.closest('[data-agent]');
             if (agentBtn) return this.setAgent(agentBtn.dataset.agent);
             const act = e.target.closest('[data-dk]')?.dataset.dk;
             if (act === 'toggle') this.toggle();
-            else if (act === 'new') this.newConversation();
+            else if (act === 'new') { this.closeIfOverlay(); this.newConversation(); }
             else if (act === 'retry') this.refresh();
             else if (act === 'locked') this.toggleLocked();
             else if (act === 'archived') {
@@ -366,6 +382,12 @@ export default class DesktopSidebar {
             this.rowMenu(conv.dataset.key, conv);
         });
         this.reopen.addEventListener('click', () => this.setCollapsed(false));
+        // Tablet estreito (barra por cima do chat): tocar fora fecha
+        document.addEventListener('pointerdown', e => {
+            if (!this.overlay() || this.collapsed || this.el.contains(e.target) || this.reopen.contains(e.target)) return;
+            if (e.target.closest?.('.menu, .popover, .sheet, dialog')) return;
+            this.setCollapsed(true, false);
+        }, true);
         this.input.addEventListener('input', () => { this.query = this.input.value; this.render(); });
         this.input.addEventListener('keydown', e => {
             if (e.key === 'Escape') { this.input.value = ''; this.query = ''; this.render(); this.input.blur(); }
