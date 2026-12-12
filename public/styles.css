@@ -870,6 +870,16 @@ button { cursor: pointer; background: none; border: none; -webkit-tap-highlight-
     outline: none;
 }
 .setting select:focus, .setting input[type="text"]:focus { border-color: var(--accent); }
+.setting textarea {
+    padding: 8px 14px;
+    background: var(--input-bg);
+    border: 1.5px solid var(--border);
+    border-radius: var(--radius);
+    font-size: 13px;
+    outline: none;
+    resize: vertical;
+}
+.setting textarea:focus { border-color: var(--accent); }
 .setting input[type="range"] { width: 140px; accent-color: var(--accent); }
 
 .switch {

@@ -12,9 +12,9 @@ const dateFormat = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '
 export function mountWhatsAppSection(section) {
     section.innerHTML = `
         <h3 class="section-label">WhatsApp</h3>
-        <p class="setting-help">Controle os agentes por um grupo do WhatsApp: mande qualquer mensagem no grupo para
-            escolher agente e conta. Use um grupo só seu: o bot atende apenas mensagens enviadas pelo número conectado.
-            As conversas aparecem também na tela de agentes.</p>
+        <p class="setting-help">Controle os agentes por um grupo do WhatsApp. No modo ouvir, o agente acompanha a conversa
+            de todos e responde ao comando (<b>-ia</b>); no modo "só eu", atende cada mensagem do número conectado.
+            As conversas do dono aparecem também na tela de agentes.</p>
         <label class="setting">
             <span class="setting-text">Agente no WhatsApp ligado</span>
             <input type="checkbox" class="switch" data-wa="enabled">
@@ -45,6 +45,37 @@ export function mountWhatsAppSection(section) {
             <button type="button" class="btn btn-primary" data-wa-save>Salvar</button>
         </div>
         <p class="backup-status" data-wa-status>Carregando…</p>
+        <h3 class="section-label" style="margin-top:24px">Modo ouvir</h3>
+        <p class="setting-help">O agente participa do grupo como uma terceira pessoa: guarda o que todos mandam (texto,
+            áudio, foto, arquivo, respostas) e só fala quando alguém liberado manda o comando. Ele recebe a conversa desde a
+            última resposta, mais o pedido escrito depois do comando. No grupo: <b>-liberar</b> respondendo uma mensagem
+            da pessoa, <b>-modo</b> para alternar com "só eu".</p>
+        <label class="setting">
+            <span class="setting-text">Ouvir o grupo
+                <span class="setting-help">Desligado = modo "só eu": cada mensagem sua vai direto ao agente.</span></span>
+            <input type="checkbox" class="switch" data-wa="listenMode">
+        </label>
+        <label class="setting">
+            <span class="setting-text">Comando para acionar</span>
+            <input type="text" class="mono" data-wa="trigger" placeholder="-ia" style="width:96px" autocapitalize="off" autocorrect="off" spellcheck="false">
+        </label>
+        <label class="setting setting-stack">
+            <span class="setting-text">Quem mais pode acionar
+                <span class="setting-help">Um número com DDD por linha (você sempre pode). Os demais só são ouvidos.</span></span>
+            <textarea class="mono" data-wa="allowed" rows="3" placeholder="5511999999999" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+        </label>
+        <label class="setting">
+            <span class="setting-text">Convidados com acesso total
+                <span class="setting-help">Desligado (recomendado): quem não é você recebe um agente sem terminal, sem
+                    arquivos do servidor e sem MCP, que só conversa e lê as mídias do grupo.</span></span>
+            <input type="checkbox" class="switch" data-wa="guestFull">
+        </label>
+        <label class="setting setting-stack">
+            <span class="setting-text">Outras conversas para ouvir (opcional)
+                <span class="setting-help">Uma por linha: ID do grupo (…@g.us) ou número de uma conversa privada,
+                    com um nome depois de "|" se quiser. Cada uma tem a sua memória e a sua fila.</span></span>
+            <textarea class="mono" data-wa="extraChats" rows="3" placeholder="1203…@g.us | Equipe&#10;5511999999999 | Cliente" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+        </label>
         <h3 class="section-label" style="margin-top:24px">Comportamento</h3>
         <label class="setting setting-stack">
             <span class="setting-text">Pasta de trabalho padrão
@@ -83,6 +114,11 @@ export function mountWhatsAppSection(section) {
         maxChars: Number(field('maxChars').value) || 800,
         notifyMcp: field('notifyMcp').checked,
         python: field('python').value.trim(),
+        listenMode: field('listenMode').checked,
+        trigger: field('trigger').value.trim() || '-ia',
+        guestFull: field('guestFull').checked,
+        allowed: field('allowed').value,
+        extraChats: field('extraChats').value,
     });
 
     function renderStatus() {
@@ -113,6 +149,11 @@ export function mountWhatsAppSection(section) {
         field('maxChars').value = String(c.maxChars);
         field('notifyMcp').checked = c.notifyMcp;
         field('python').value = c.python;
+        field('listenMode').checked = c.listenMode;
+        field('trigger').value = c.trigger;
+        field('guestFull').checked = c.guestFull;
+        field('allowed').value = (c.allowed || []).join('\n');
+        field('extraChats').value = (c.extraChats || []).map(x => (x.name ? `${x.id} | ${x.name}` : x.id)).join('\n');
         renderStatus();
     }
 
@@ -172,7 +213,7 @@ export function mountWhatsAppSection(section) {
         if (!ok) field('enabled').checked = !field('enabled').checked;
         else toast(field('enabled').checked ? 'Agente no WhatsApp ligado. Mande uma mensagem no grupo.' : 'Agente no WhatsApp desligado.');
     });
-    for (const name of ['cwd', 'maxChars', 'notifyMcp', 'python']) field(name).addEventListener('change', () => save());
+    for (const name of ['cwd', 'maxChars', 'notifyMcp', 'python', 'listenMode', 'trigger', 'guestFull', 'allowed', 'extraChats']) field(name).addEventListener('change', () => save());
 
     async function refresh() {
         try {

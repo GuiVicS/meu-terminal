@@ -56,15 +56,16 @@ class EvolutionClient {
     }
 
     /** Últimas mensagens de uma conversa (mais novas primeiro, como a Evolution devolve). */
-    async recentMessages(remoteJid, count = 20) {
+    async recentMessages(remoteJid, count = 20, page = 1) {
         const data = await this.call('POST', `/chat/findMessages/${this.instance}`, {
-            where: { key: { remoteJid } }, page: 1, offset: count,
+            where: { key: { remoteJid } }, page, offset: count,
         });
         return data?.messages?.records || [];
     }
 
-    sendText(number, text) {
-        return this.call('POST', `/message/sendText/${this.instance}`, { number, text });
+    /** quoted: { key, message } da mensagem respondida (aparece como "respondendo a"). */
+    sendText(number, text, { quoted = null } = {}) {
+        return this.call('POST', `/message/sendText/${this.instance}`, quoted ? { number, text, quoted } : { number, text });
     }
 
     /** media: base64 (sem prefixo data:) ou URL. */
