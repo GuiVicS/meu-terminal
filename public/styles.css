@@ -5175,3 +5175,36 @@ svg.ft { flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke
     .uv-tabs button span { display: none; }
     .uv-meta { display: none; }
 }
+
+/* =====================================================================================
+   Tablet deitado ([data-tablet], junto com [data-desktop]): o layout do PC, com tamanho de dedo.
+   Sem mouse não há "passar por cima": o que no PC aparece no hover fica sempre visível.
+   ===================================================================================== */
+:root[data-tablet] { --dk-w: 300px; }
+:root[data-tablet] .dk-side { gap: 10px; padding: 12px 12px 10px; }
+:root[data-tablet] .dk-side-head { height: 44px; }
+:root[data-tablet] .dk-icon { width: 44px; height: 44px; border-radius: 12px; }
+:root[data-tablet] .dk-new { height: 46px; font-size: 15px; border-radius: 13px; }
+:root[data-tablet] .dk-new kbd { display: none; }
+:root[data-tablet] .dk-search { height: 42px; border-radius: 12px; }
+:root[data-tablet] .dk-search input { font-size: 16px; } /* sem zoom ao focar (iPadOS) */
+:root[data-tablet] .dk-agent { height: 34px; font-size: 13px; }
+:root[data-tablet] .dk-row { height: 46px; font-size: 15px; border-radius: 11px; -webkit-tap-highlight-color: transparent; }
+:root[data-tablet] .dk-row:active { background: var(--glass-fill-pressed, var(--surface-2)); }
+:root[data-tablet] .dk-more { display: grid; width: 36px; height: 36px; border-radius: 9px; }
+:root[data-tablet] .dk-row:hover .dk-when, :root[data-tablet] .dk-row:hover .cv-online { display: initial; }
+:root[data-tablet] .dk-when { display: none; }
+:root[data-tablet][data-sidebar-collapsed] .dk-reopen { top: 6px; left: 8px; width: 44px; height: 44px; border-radius: 12px; }
+:root[data-tablet][data-sidebar-collapsed] .topbar { padding-left: 56px; }
+:root[data-tablet] .tab { height: 42px; }
+:root[data-tablet] .tab .tab-close { opacity: 1; }
+:root[data-tablet] .ag-msg-actions { opacity: 1; }
+:root[data-tablet] .ag-head .icon-btn { min-width: 44px; min-height: 44px; }
+/* Pouco espaço (tablet de 900-1099 px): a barra abre por cima do chat em vez de empurrar */
+@media (max-width: 1099px) {
+    :root[data-tablet] .app { margin-left: 0; }
+    :root[data-tablet] .topbar { padding-left: 56px; }
+    :root[data-tablet] .dk-reopen { display: grid; place-items: center; position: fixed; z-index: 29; top: 6px; left: 8px; width: 44px; height: 44px;
+        border: 0; border-radius: 12px; background: transparent; color: var(--text-2); }
+    :root[data-tablet]:not([data-sidebar-collapsed]):not([data-no-sidebar]) .dk-side { box-shadow: 8px 0 32px rgba(0,0,0,.35); }
+}
