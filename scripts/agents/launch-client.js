@@ -13,6 +13,8 @@ const SUBCOMMANDS = {
     opencode: ['run', 'serve', 'auth', 'acp', 'agent', 'upgrade', 'uninstall', 'models', 'stats', 'export', 'import',
         'github', 'mcp', 'web', 'debug', 'attach', 'pr', 'session', 'help'],
     agy: ['agent', 'agents', 'changelog', 'help', 'install', 'mcp', 'mic-serve', 'models', 'plugin', 'plugins', 'remote-control', 'update'],
+    muse: ['resume', 'exec', 'config', 'export', 'trace', 'model-profile', 'skills', 'voice', 'plugins', 'sandbox', 'schema',
+        'serve', 'attach', 'acp', 'session-message', 'sessions', 'mcp', 'auth', 'login', 'logout', 'usage', 'init', 'help'],
 };
 
 const TERMINAL = 3; // exit code: run the real binary

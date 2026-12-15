@@ -15,6 +15,8 @@ const NAMES = {
     'read-only': 'Somente leitura', 'read only': 'Somente leitura', 'workspace access': 'Acesso à pasta do projeto',
     'auto review': 'Revisão automática', 'full access': 'Acesso total', 'build': 'Executar',
     'bypass permissions': 'Ignorar permissões', "don't ask": 'Não perguntar',
+    'allow all': 'Permitir tudo', 'ask before unmatched actions': 'Perguntar fora das regras',
+    'ask on request': 'Perguntar quando pedir', 'deny unmatched actions': 'Negar fora das regras',
     // níveis e chaves
     'default': 'Padrão', 'default (recommended)': 'Padrão (recomendado)', 'recommended': 'Recomendado',
     'none': 'Nenhum', 'minimal': 'Mínimo', 'low': 'Baixo', 'medium': 'Médio', 'high': 'Alto',
@@ -51,6 +53,10 @@ const DESCRIPTIONS = {
     'plan mode. disallows all edit tools.': 'Modo de planejamento. Bloqueia as ferramentas de edição.',
     'read-only agent for exploring the codebase and planning work before implementation.': 'Agente somente leitura, para explorar o código e planejar antes de implementar.',
     'from gateway': 'Pelo gateway',
+    'run every action without asking for approval': 'Faz todas as ações sem pedir aprovação',
+    'ask for approval when no permission rule covers the action': 'Pede aprovação quando nenhuma regra de permissão cobre a ação',
+    'ask for approval only when the action requires it': 'Pede aprovação só quando a ação exige',
+    'refuse any action no permission rule covers': 'Recusa qualquer ação que nenhuma regra de permissão cobre',
 };
 
 // Pedaços das descrições de modelo ("Opus 5.5 · Best for everyday, complex tasks · $4/$20 per Mtok")

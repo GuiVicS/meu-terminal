@@ -41,6 +41,14 @@ const AGENTS = {
         requires: 'agy',
         install: 'instale o Antigravity CLI (agy) e faça login',
     },
+    // Muse Code (Meta) speaks ACP natively: `muse acp`
+    muse: {
+        label: 'Muse Code',
+        uiName: 'Muse Code UI',
+        command: 'muse',
+        args: ['acp'],
+        install: 'curl -fsSL https://dev.meta.ai/install.sh | bash (e faça login com "muse login")',
+    },
 };
 
 /**
