@@ -35,6 +35,8 @@ const { FileManager, FileError } = require('./scripts/file-manager');
 const { LiveServers } = require('./scripts/live-server');
 const { PushNotifier } = require('./scripts/push');
 const { WhatsAppBot } = require('./scripts/whatsapp/bot');
+const { AiApiStore } = require('./scripts/ai-api/store');
+const { registerAiApi } = require('./scripts/ai-api/routes');
 const QRCode = require('qrcode');
 const AgentStore = require('./scripts/agents/agent-store');
 const { AgentGateway, GatewayError } = require('./scripts/agents/gateway');
@@ -43,7 +45,7 @@ const { writeShims, writeRcFile } = require('./scripts/agents/shims');
 const { execFile } = require('child_process');
 const { Addons, SERVICES } = require('./scripts/addons');
 const { deleteConversation, canDelete: canDeleteConversation, startedInTerminal, hasConversationFile } = require('./scripts/agents/history-files');
-const { detectAgents, searchDirs } = require('./scripts/agents/detect');
+const { detectAgents, searchDirs, which } = require('./scripts/agents/detect');
 const { ClaudeAccounts } = require('./scripts/claude-accounts');
 const { CodexAccounts, OpenCodeAccounts, AgyAccounts } = require('./scripts/agent-accounts');
 const { listOpenCodeModels } = require('./scripts/opencode-login');
@@ -221,6 +223,8 @@ app.use(cors(getCorsOptions(BASE_URL)));
 // File editor saves text through JSON (5 MB); agent prompts carry base64 images (up to 40 MB)
 const jsonSmall = express.json({ limit: '5mb' });
 const jsonAgentPrompt = express.json({ limit: '40mb' });
+// API da IA (/v1, compatível com OpenAI/Anthropic): conversas longas, e erro de JSON no formato da API
+const jsonAiApi = express.json({ limit: '20mb' });
 // Public webhook triggers (section 3.6.6 of the plan): capped at 64 KB, and the exact raw bytes
 // are kept on req.rawBody - needed to verify an HMAC signature (phase 5), which is computed over
 // the body as sent, not a re-serialization of the parsed JSON.
@@ -236,6 +240,13 @@ app.use((req, res, next) => {
         return urlencodedOAuth(req, res, next);
     }
     if (/\/api\/agent-sessions\/[^/]+\/prompt$/.test(req.path)) return jsonAgentPrompt(req, res, next);
+    if (req.path.startsWith(BASE_PATH + '/v1/')) {
+        return jsonAiApi(req, res, err => {
+            if (!err) return next();
+            const status = err.status === 413 ? 413 : 400;
+            res.status(status).json({ error: { message: status === 413 ? 'Corpo grande demais (máx. 20 MB).' : 'JSON inválido no corpo.', type: 'invalid_request_error', param: null, code: null } });
+        });
+    }
     if (req.method === 'POST' && HOOK_PATH_RE.test(req.path)) {
         const parser = String(req.headers['content-type'] || '').includes('urlencoded') ? urlencodedWebhook : jsonWebhook;
         return parser(req, res, err => {
@@ -305,6 +316,7 @@ app.use(BASE_PATH, (req, res, next) => {
     // /mcp and /api/agent-launch: server-local + token (and /mcp refuses any Origin)
     const remoteCrossOrigin = REMOTE_MCP_ENABLED && REMOTE_CROSS_ORIGIN_PATHS.includes(req.path); // own credentials, no cookies
     if (!SAFE_METHODS.has(req.method) && req.path !== '/mcp' && req.path !== '/api/agent-launch' && !req.path.startsWith('/hooks/')
+        && !req.path.startsWith('/v1/') // API da IA: só a chave, chamada de outros servidores
         && !remoteCrossOrigin && !isSameOrigin(req)) {
         console.warn('Blocked cross-site request:', req.method, req.path, 'from', req.headers.origin);
         return res.status(403).json({ error: 'Origem não permitida.' });
@@ -333,6 +345,7 @@ app.use(BASE_PATH, (req, res, next) => {
         '/mcp',
         // Public webhook triggers: own check (bearer token or HMAC signature), not the app login
         '/hooks/',
+        '/v1/', // API da IA (scripts/ai-api): autenticada pela própria chave
         // Claude bridge (only while on): OAuth endpoints, /mcp/remote (OAuth token), /dl/ links
         ...(REMOTE_MCP_ENABLED ? REMOTE_PUBLIC_PATHS : []),
     ];
@@ -1386,6 +1399,35 @@ const accountRoute = fn => async (req, res) => {
         res.status(e.status || 500).json({ error: e.message });
     }
 };
+// API da IA (Configurações → API da IA): /v1 compatível com OpenAI e Anthropic, respondida por um
+// agente de terminal (claude, opencode, agy ou aleatório). Autenticação só pela chave.
+const aiApiStore = new AiApiStore(sessionStore.db);
+const aiApiLimiter = new AttemptLimiter({ max: 20, lockoutMs: LOCKOUT_TIME });
+registerAiApi({
+    app,
+    basePath: BASE_PATH,
+    store: aiApiStore,
+    env: () => {
+        const env = childEnv({ HOME: HOME_DIR, MT_NO_INTERCEPT: '1' });
+        env.PATH = searchDirs(env, HOME_DIR).join(path.delimiter);
+        return env;
+    },
+    home: HOME_DIR,
+    which: cmd => {
+        const env = childEnv({ HOME: HOME_DIR });
+        return which(cmd, searchDirs(env, HOME_DIR));
+    },
+    accounts: agentAccounts,
+    adminRoute: accountRoute,
+    limiter: aiApiLimiter,
+    limits: {
+        timeoutMs: (Number(process.env.MT_IA_TIMEOUT_SEC) || 300) * 1000,
+        perKey: Number(process.env.MT_IA_MAX_POR_CHAVE) || 2,
+        global: Number(process.env.MT_IA_MAX_GLOBAL) || 4,
+    },
+    log: debugLog,
+});
+
 // Skills e MCPs em todos os agentes e contas (scripts/integrations.js)
 const integrationRoute = accountRoute;
 app.get(BASE_PATH + '/api/integrations', integrationRoute(async (req, res) => res.json(await integrations.overview())));
@@ -3041,6 +3083,7 @@ setInterval(() => {
     const now = Date.now();
     loginLimiter.sweep();
     webhookLimiter.sweep();
+    aiApiLimiter.sweep();
     for (const [id, seenAt] of webhookSeenRequestIds.entries()) {
         if (now - seenAt >= REPLAY_WINDOW_MS) {
             webhookSeenRequestIds.delete(id);
