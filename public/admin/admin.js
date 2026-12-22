@@ -13,6 +13,7 @@ import { mountRemoteSection } from './remote.js';
 import { mountAddonsSection } from './addons.js';
 import { mountIntegrationsSection } from './integrations.js';
 import { mountWhatsAppSection } from './whatsapp.js';
+import { mountIaApiSection } from './iaapi.js';
 import { icon } from '../ui/icons.js';
 import { toast } from '../ui/toast.js';
 
@@ -30,6 +31,7 @@ const NAV = [
     { slug: 'complementos', label: 'Complementos', icon: 'grid' },
     { slug: 'integracoes', label: 'Skills e MCPs', icon: 'plug' },
     { slug: 'whatsapp', label: 'WhatsApp', icon: 'smartphone' },
+    { slug: 'api-ia', label: 'API da IA', icon: 'codeXml' },
 ];
 
 function basePath() {
@@ -277,6 +279,8 @@ async function main() {
 
     page.insertAdjacentHTML('beforeend', '<section class="settings-section rm-section" data-page="whatsapp"></section>');
     mountWhatsAppSection(page.querySelector('[data-page="whatsapp"]'));
+    page.insertAdjacentHTML('beforeend', '<section class="settings-section rm-section" data-page="api-ia"></section>');
+    mountIaApiSection(page.querySelector('[data-page="api-ia"]'));
 
     navList.addEventListener('click', e => {
         const a = e.target.closest('a[data-slug]');
