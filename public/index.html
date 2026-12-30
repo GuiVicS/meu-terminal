@@ -37,14 +37,14 @@
                 || (window.matchMedia('(pointer: coarse)').matches
                     && Math.min(window.screen.width || 0, window.screen.height || 0) < 720);
             if (isPhone) document.documentElement.setAttribute('data-iphone', '');
-            // Desktop (tela larga): barra lateral e chat como o Claude Desktop (ui/desktopSidebar.js).
-            // Com mouse, a partir de 900 px; tablet (toque), só deitado - em pé fica o layout de toque.
-            var coarse = window.matchMedia('(pointer: coarse)').matches;
-            if (!isPhone && window.innerWidth >= 900 && (!coarse || window.innerWidth > window.innerHeight)) {
+            // PC e tablet (em pé ou deitado): barra lateral e chat como o Claude Desktop (ui/desktopSidebar.js).
+            // Só o celular tem layout próprio. Tela estreita começa com a lista recolhida.
+            if (!isPhone) {
+                var coarse = window.matchMedia('(pointer: coarse)').matches;
                 document.documentElement.setAttribute('data-desktop', '');
                 if (coarse) document.documentElement.setAttribute('data-tablet', '');
                 document.documentElement.setAttribute('data-no-sidebar', ''); // a lista só aparece no chat
-                if (localStorage.getItem('meuterminal-sidebar-recolhida') === '1' || (coarse && window.innerWidth < 1100)) document.documentElement.setAttribute('data-sidebar-collapsed', '');
+                if (localStorage.getItem('meuterminal-sidebar-recolhida') === '1' || window.innerWidth < (coarse ? 1100 : 900)) document.documentElement.setAttribute('data-sidebar-collapsed', '');
             }
         })();
     </script>

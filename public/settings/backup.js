@@ -1,36 +1,8 @@
 /**
- * admin.js
- * Entry point for /admin: settings as a full page (sidebar nav, one section at a time) instead
- * of the popup. Reuses the exact same section markup/logic as the popup via
- * mountSettingsSections() in ui/dialogs.js - this file only owns the page shell, the nav/router
- * and the one section the popup doesn't have (Backup).
+ * backup.js
+ * Configurações → Backup: agendamento, execução manual e histórico (scripts/backup-runner.js).
  */
-import SettingsManager from '../managers/settings.js';
-import CommandsManager from '../managers/commands.js';
-import { mountSettingsSections } from '../ui/dialogs.js';
-import { mountWebhooksSection } from './webhooks.js';
-import { mountRemoteSection } from './remote.js';
-import { mountAddonsSection } from './addons.js';
-import { mountIntegrationsSection } from './integrations.js';
-import { mountWhatsAppSection } from './whatsapp.js';
-import { icon } from '../ui/icons.js';
 import { toast } from '../ui/toast.js';
-
-const NAV = [
-    { slug: 'comandos', label: 'Comandos rápidos', icon: 'bolt' },
-    { slug: 'terminal', label: 'Terminal', icon: 'terminal' },
-    { slug: 'interface', label: 'Interface', icon: 'monitor' },
-    { slug: 'sessoes', label: 'Sessão', icon: 'history' },
-    { slug: 'backup', label: 'Backup', icon: 'cloudUpload' },
-    { slug: 'webhooks', label: 'Webhooks', icon: 'webhook', flag: 'webhooksAvailable' },
-    { slug: 'ponte', label: 'Ponte com o Claude', icon: 'link' },
-    { slug: 'aparelhos', label: 'Aparelhos', icon: 'smartphone' },
-    { slug: 'notificacoes', label: 'Notificações', icon: 'bell' },
-    { slug: 'agentes', label: 'Agentes', icon: 'bot' },
-    { slug: 'complementos', label: 'Complementos', icon: 'grid' },
-    { slug: 'integracoes', label: 'Skills e MCPs', icon: 'plug' },
-    { slug: 'whatsapp', label: 'WhatsApp', icon: 'smartphone' },
-];
 
 function basePath() {
     return (window.appConfig?.basePath || '').replace(/\/+$/, '');
@@ -53,8 +25,6 @@ async function api(method, route, body) {
     return data;
 }
 
-// ---------- Backup section (not in the popup: /admin-only) ----------
-
 const dateFormat = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 const sizeFormat = bytes => {
     if (!bytes && bytes !== 0) return '—';
@@ -65,7 +35,7 @@ const sizeFormat = bytes => {
     return `${n.toFixed(i ? 1 : 0)} ${units[i]}`;
 };
 
-function mountBackupSection(section) {
+export function mountBackupSection(section) {
     section.innerHTML = `
         <h3 class="section-label">Backup</h3>
         <p class="setting-help">Faz um snapshot do banco de dados e das pastas escolhidas, de tempos em tempos,
@@ -214,86 +184,3 @@ function mountBackupSection(section) {
 
     return { refresh };
 }
-
-// ---------- Page shell: nav + router ----------
-
-function visibleNav() {
-    return NAV.filter(n => !n.flag || window.appConfig?.[n.flag]);
-}
-
-function buildNav(host) {
-    host.innerHTML = visibleNav().map(n => `
-        <li><a href="#${n.slug}" data-slug="${n.slug}">${icon(n.icon, 17)}<span>${n.label}</span></a></li>`).join('');
-}
-
-function currentSlug() {
-    const slug = location.hash.replace('#', '');
-    const visible = visibleNav();
-    return visible.some(n => n.slug === slug) ? slug : visible[0].slug;
-}
-
-function applyRoute(navToggle, nav) {
-    const slug = currentSlug();
-    document.querySelectorAll('#adminNavList a').forEach(a => a.classList.toggle('active', a.dataset.slug === slug));
-    document.querySelectorAll('.admin-page [data-page]').forEach(el => { el.hidden = el.dataset.page !== slug; });
-    nav.classList.remove('open');
-    navToggle.setAttribute('aria-expanded', 'false');
-}
-
-async function main() {
-    document.title = `Configurações — ${window.appConfig?.siteTitle || 'MeuTerminal'}`;
-    const settings = new SettingsManager();
-    const commands = new CommandsManager();
-
-    const nav = document.getElementById('adminNav');
-    const navList = document.getElementById('adminNavList');
-    const navToggle = document.getElementById('adminNavToggle');
-    const page = document.getElementById('adminPage');
-
-    buildNav(navList);
-
-    // mountSettingsSections() owns page.innerHTML (it builds every popup section), so the one
-    // section /admin has that the popup doesn't - Backup - is appended only after that call.
-    const sections = mountSettingsSections(page, { settings, getSession: () => null, commands });
-    page.insertAdjacentHTML('beforeend', '<section class="settings-section" data-page="backup"></section>');
-    const backup = mountBackupSection(page.querySelector('[data-page="backup"]'));
-
-    sections.refresh();
-    backup.refresh();
-
-    if (window.appConfig?.webhooksAvailable) {
-        page.insertAdjacentHTML('beforeend', '<section class="settings-section wh-section" data-page="webhooks"></section>');
-        mountWebhooksSection(page.querySelector('[data-page="webhooks"]'));
-    }
-
-    page.insertAdjacentHTML('beforeend', '<section class="settings-section rm-section" data-page="ponte"></section>');
-    mountRemoteSection(page.querySelector('[data-page="ponte"]'));
-
-    page.insertAdjacentHTML('beforeend', '<section class="settings-section rm-section ad-section" data-page="complementos"></section>');
-    mountAddonsSection(page.querySelector('[data-page="complementos"]'));
-
-    page.insertAdjacentHTML('beforeend', '<section class="settings-section rm-section" data-page="integracoes"></section>');
-    mountIntegrationsSection(page.querySelector('[data-page="integracoes"]'));
-
-    page.insertAdjacentHTML('beforeend', '<section class="settings-section rm-section" data-page="whatsapp"></section>');
-    mountWhatsAppSection(page.querySelector('[data-page="whatsapp"]'));
-
-    navList.addEventListener('click', e => {
-        const a = e.target.closest('a[data-slug]');
-        if (!a) return;
-        e.preventDefault();
-        location.hash = a.dataset.slug;
-    });
-    navToggle.innerHTML = icon('list', 18);
-    navToggle.hidden = false;
-    navToggle.addEventListener('click', () => {
-        const open = nav.classList.toggle('open');
-        navToggle.setAttribute('aria-expanded', String(open));
-    });
-
-    window.addEventListener('hashchange', () => applyRoute(navToggle, nav));
-    window.addEventListener('beforeunload', sections.stopPair);
-    applyRoute(navToggle, nav);
-}
-
-main();

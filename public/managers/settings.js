@@ -37,7 +37,7 @@ export default class SettingsManager {
         this.applyTheme();
         this.applyMotion();
         setHaptics(this.values.haptics);
-        // Another tab (e.g. /admin) changed a setting: pick it up here too
+        // Another tab changed a setting: pick it up here too
         window.addEventListener('storage', e => {
             if (e.key !== this.storage._getKey('settings')) return;
             const next = { ...DEFAULT_SETTINGS, ...(this.storage.get('settings') || {}) };

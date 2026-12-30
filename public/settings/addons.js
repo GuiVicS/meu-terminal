@@ -1,8 +1,8 @@
 /**
  * addons.js
- * Configurações → Complementos (GET/PUT /api/addons), no /admin e na folha de Configurações do
+ * Configurações → Complementos (GET/PUT /api/addons), na tela de Configurações do
  * celular. Os complementos aparecem como uma grade de apps; tocar num abre a página dele aqui
- * mesmo: descrição, ligar/desligar (serviços) e a tela própria (admin/addonPanels.js), sem
+ * mesmo: descrição, ligar/desligar (serviços) e a tela própria (settings/addonPanels.js), sem
  * navegador e sem login próprio. Embaixo da grade, a rota padrão do Claude Code no terminal.
  */
 import { icon } from '../ui/icons.js';

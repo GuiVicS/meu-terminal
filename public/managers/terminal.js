@@ -96,6 +96,8 @@ export default class TerminalManager {
         this.newSessionPage = new NewSessionPage(workspace, {
             onCreate: opts => this.createFromPage(opts),
             onAgent: anchor => this.openAgentMenu(anchor),
+            onSettings: () => this.events.onAction('settings'),
+            onApi: () => this.events.onAction('api-ia'),
             onCancel: () => this.closeNewSessionPage(),
             onForget: index => this.forgetRecent(index),
         });
@@ -558,14 +560,14 @@ export default class TerminalManager {
         const items = agents.filter(a => a.installed).map(a => ({ label: a.label, icon: agentIconName(a.id),
             run: () => this.pickAgentConversation(a, folder, anchor) }));
         showMenu(items.length ? items : [{ label: 'Nenhuma IA de terminal instalada', icon: 'info', disabled: true }],
-        { anchor, label: `Nova conversa em ${folder}` });
+        { anchor, label: 'Conversas e nova conversa' });
     }
 
     /** Conversas do agente (abertas e anteriores nesta pasta) com "Nova conversa" no topo. */
     pickAgentConversation(agent, folder, anchor) {
         openAgentPicker({
             agent, source: anchor,
-            onNew: () => this.createAgent(agent.id, this.settings.get('defaultCwd') || folder),
+            onNew: () => this.createAgent(agent.id, '~'),
             onResume: (acpSessionId, title, cwd) => this.openAgentConversation(agent.id, { acpSessionId, title, cwd }),
         });
     }

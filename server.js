@@ -34,7 +34,8 @@ const { registerRemote, REMOTE_PUBLIC_PATHS, REMOTE_CROSS_ORIGIN_PATHS } = requi
 const { FileManager, FileError } = require('./scripts/file-manager');
 const { LiveServers } = require('./scripts/live-server');
 const { PushNotifier } = require('./scripts/push');
-const { WhatsAppBot } = require('./scripts/whatsapp/bot');
+const { AiApiStore } = require('./scripts/ai-api/store');
+const { registerAiApi } = require('./scripts/ai-api/routes');
 const QRCode = require('qrcode');
 const AgentStore = require('./scripts/agents/agent-store');
 const { AgentGateway, GatewayError } = require('./scripts/agents/gateway');
@@ -43,7 +44,7 @@ const { writeShims, writeRcFile } = require('./scripts/agents/shims');
 const { execFile } = require('child_process');
 const { Addons, SERVICES } = require('./scripts/addons');
 const { deleteConversation, canDelete: canDeleteConversation, startedInTerminal, hasConversationFile } = require('./scripts/agents/history-files');
-const { detectAgents, searchDirs } = require('./scripts/agents/detect');
+const { detectAgents, searchDirs, which } = require('./scripts/agents/detect');
 const { ClaudeAccounts } = require('./scripts/claude-accounts');
 const { CodexAccounts, OpenCodeAccounts, AgyAccounts } = require('./scripts/agent-accounts');
 const { listOpenCodeModels } = require('./scripts/opencode-login');
@@ -221,6 +222,8 @@ app.use(cors(getCorsOptions(BASE_URL)));
 // File editor saves text through JSON (5 MB); agent prompts carry base64 images (up to 40 MB)
 const jsonSmall = express.json({ limit: '5mb' });
 const jsonAgentPrompt = express.json({ limit: '40mb' });
+// API da IA (/v1, compatível com OpenAI/Anthropic): conversas longas, e erro de JSON no formato da API
+const jsonAiApi = express.json({ limit: '20mb' });
 // Public webhook triggers (section 3.6.6 of the plan): capped at 64 KB, and the exact raw bytes
 // are kept on req.rawBody - needed to verify an HMAC signature (phase 5), which is computed over
 // the body as sent, not a re-serialization of the parsed JSON.
@@ -236,6 +239,13 @@ app.use((req, res, next) => {
         return urlencodedOAuth(req, res, next);
     }
     if (/\/api\/agent-sessions\/[^/]+\/prompt$/.test(req.path)) return jsonAgentPrompt(req, res, next);
+    if (req.path.startsWith(BASE_PATH + '/v1/')) {
+        return jsonAiApi(req, res, err => {
+            if (!err) return next();
+            const status = err.status === 413 ? 413 : 400;
+            res.status(status).json({ error: { message: status === 413 ? 'Corpo grande demais (máx. 20 MB).' : 'JSON inválido no corpo.', type: 'invalid_request_error', param: null, code: null } });
+        });
+    }
     if (req.method === 'POST' && HOOK_PATH_RE.test(req.path)) {
         const parser = String(req.headers['content-type'] || '').includes('urlencoded') ? urlencodedWebhook : jsonWebhook;
         return parser(req, res, err => {
@@ -305,6 +315,7 @@ app.use(BASE_PATH, (req, res, next) => {
     // /mcp and /api/agent-launch: server-local + token (and /mcp refuses any Origin)
     const remoteCrossOrigin = REMOTE_MCP_ENABLED && REMOTE_CROSS_ORIGIN_PATHS.includes(req.path); // own credentials, no cookies
     if (!SAFE_METHODS.has(req.method) && req.path !== '/mcp' && req.path !== '/api/agent-launch' && !req.path.startsWith('/hooks/')
+        && !req.path.startsWith('/v1/') // API da IA: só a chave, chamada de outros servidores
         && !remoteCrossOrigin && !isSameOrigin(req)) {
         console.warn('Blocked cross-site request:', req.method, req.path, 'from', req.headers.origin);
         return res.status(403).json({ error: 'Origem não permitida.' });
@@ -333,6 +344,7 @@ app.use(BASE_PATH, (req, res, next) => {
         '/mcp',
         // Public webhook triggers: own check (bearer token or HMAC signature), not the app login
         '/hooks/',
+        '/v1/', // API da IA (scripts/ai-api): autenticada pela própria chave
         // Claude bridge (only while on): OAuth endpoints, /mcp/remote (OAuth token), /dl/ links
         ...(REMOTE_MCP_ENABLED ? REMOTE_PUBLIC_PATHS : []),
     ];
@@ -368,7 +380,8 @@ app.get(BASE_PATH + '/guia', (req, res) => {
 // Admin page (settings as a full page instead of the popup; opens in its own tab).
 // Not in publicPaths, so it goes through the same login as everything else.
 app.get(BASE_PATH + '/admin', (req, res) => {
-    res.sendFile(path.join(__dirname, 'public', 'admin', 'index.html'), noStore);
+    // A página antiga saiu: links salvos (/admin#secao; o navegador mantém o #) abrem a tela nova
+    res.redirect(302, BASE_PATH + '/?config');
 });
 
 // Standalone notes-only app: its own page, its own installable PWA (manifest.json below, own icon),
@@ -996,23 +1009,10 @@ const agentLauncher = new AgentLauncher({
     defaultRoute: agent => (agent === 'claude' && terminalRoute() !== DEFAULT_ROUTE ? terminalRoute() : null),
     log: debugLog,
 });
-// Agente no WhatsApp (Configurações → WhatsApp): um grupo controla os agentes pela Evolution API
-const whatsappBot = new WhatsAppBot({
-    gateway: agentGateway,
-    accounts: agentAccounts,
-    meta: { get: key => sessionStore.getMeta(key), set: (key, value) => sessionStore.setMeta(key, value) },
-    dataDir: path.join(HOME_DIR, '.meuterminal', 'whatsapp'),
-    home: HOME_DIR,
-    // Python com faster-whisper, pypdf, python-docx, openpyxl e python-pptx (transcrição e documentos)
-    pythonCandidates: [process.env.MT_WA_PYTHON, path.join(HOME_DIR, 'claude', 'venvs', 'whisper', 'bin', 'python')].filter(Boolean),
-    log: (...a) => console.log(...a),
-});
-whatsappBot.start();
-
 const mcpDeps = {
     sessions, store: sessionStore, browsers, files: FILES_ENABLED ? files : null,
     listPorts: exclude => listPorts([...exclude, ...live.ports]), normalizeUrl, port: Number(PORT),
-    live, setLiveReload, agentTerminal, notifier: () => notifier, whatsapp: () => whatsappBot,
+    live, setLiveReload, agentTerminal, notifier: () => notifier,
 };
 const mcpHandler = createMcpHandler(mcpDeps);
 
@@ -1386,6 +1386,35 @@ const accountRoute = fn => async (req, res) => {
         res.status(e.status || 500).json({ error: e.message });
     }
 };
+// API da IA (Configurações → API da IA): /v1 compatível com OpenAI e Anthropic, respondida por um
+// agente de terminal (claude, opencode, agy ou aleatório). Autenticação só pela chave.
+const aiApiStore = new AiApiStore(sessionStore.db);
+const aiApiLimiter = new AttemptLimiter({ max: 20, lockoutMs: LOCKOUT_TIME });
+registerAiApi({
+    app,
+    basePath: BASE_PATH,
+    store: aiApiStore,
+    env: () => {
+        const env = childEnv({ HOME: HOME_DIR, MT_NO_INTERCEPT: '1' });
+        env.PATH = searchDirs(env, HOME_DIR).join(path.delimiter);
+        return env;
+    },
+    home: HOME_DIR,
+    which: cmd => {
+        const env = childEnv({ HOME: HOME_DIR });
+        return which(cmd, searchDirs(env, HOME_DIR));
+    },
+    accounts: agentAccounts,
+    adminRoute: accountRoute,
+    limiter: aiApiLimiter,
+    limits: {
+        timeoutMs: (Number(process.env.MT_IA_TIMEOUT_SEC) || 300) * 1000,
+        perKey: Number(process.env.MT_IA_MAX_POR_CHAVE) || 2,
+        global: Number(process.env.MT_IA_MAX_GLOBAL) || 4,
+    },
+    log: debugLog,
+});
+
 // Skills e MCPs em todos os agentes e contas (scripts/integrations.js)
 const integrationRoute = accountRoute;
 app.get(BASE_PATH + '/api/integrations', integrationRoute(async (req, res) => res.json(await integrations.overview())));
@@ -1396,21 +1425,6 @@ app.delete(BASE_PATH + '/api/integrations/mcp/:name', integrationRoute(async (re
 app.post(BASE_PATH + '/api/integrations/skills/install', integrationRoute(async (req, res) => res.json(await integrations.installSkill(req.body?.path))));
 app.post(BASE_PATH + '/api/integrations/skills/:name/spread', integrationRoute(async (req, res) => res.json(await integrations.spreadSkill(req.params.name))));
 app.delete(BASE_PATH + '/api/integrations/skills/:name', integrationRoute(async (req, res) => res.json(await integrations.removeSkill(req.params.name))));
-
-// Agente no WhatsApp: conector da Evolution (endereço, chave, instância, grupo) e teste
-app.get(BASE_PATH + '/api/whatsapp', accountRoute(async (req, res) => res.json(whatsappBot.publicConfig())));
-app.put(BASE_PATH + '/api/whatsapp', accountRoute(async (req, res) => res.json(whatsappBot.updateConfig(req.body || {}))));
-// Grupos da instância (com os valores do formulário, mesmo antes de salvar)
-app.post(BASE_PATH + '/api/whatsapp/groups', accountRoute(async (req, res) => res.json(await whatsappBot.client(req.body || {}).groups())));
-app.post(BASE_PATH + '/api/whatsapp/test', accountRoute(async (req, res) => {
-    const client = whatsappBot.client(req.body || {});
-    const state = await client.connectionState();
-    const connection = state?.instance?.state || 'desconhecido';
-    whatsappBot.status.connection = connection;
-    let sent = false;
-    if (req.body?.send && whatsappBot.config().groupId) sent = !!(await whatsappBot.reply('👋 Conexão com o MeuTerminal ok. Mande *-help* para ver os comandos.'));
-    res.json({ connection, sent });
-}));
 
 app.get(BASE_PATH + '/api/agent-accounts', accountRoute(async (req, res) => {
     const agent = String(req.query.agent || '');
@@ -3041,6 +3055,7 @@ setInterval(() => {
     const now = Date.now();
     loginLimiter.sweep();
     webhookLimiter.sweep();
+    aiApiLimiter.sweep();
     for (const [id, seenAt] of webhookSeenRequestIds.entries()) {
         if (now - seenAt >= REPLAY_WINDOW_MS) {
             webhookSeenRequestIds.delete(id);

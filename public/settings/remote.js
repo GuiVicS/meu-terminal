@@ -1,6 +1,6 @@
 /**
  * remote.js
- * /admin → Ponte com o Claude (routes/remote.js): on/off switch, how to connect claude.ai,
+ * Configurações → Ponte com o Claude (routes/remote.js): on/off switch, how to connect claude.ai,
  * approval mode, pending approvals, connected clients (revoke), background jobs and the audit log.
  */
 import { icon } from '../ui/icons.js';

@@ -34,6 +34,7 @@ const APPS = [
     { kind: 'files', icon: 'folder', label: 'Arquivos', color: 'orange', flag: 'filesAvailable' },
     { kind: 'notes', icon: 'notes', label: 'Anotações', color: 'yellow', flag: 'notesAvailable' },
     { special: 'agent', icon: 'bot', label: 'Agente', color: 'purple' },
+    { special: 'api', label: 'API da IA', icon: 'codeXml', color: 'blue' },
 ];
 
 export default class NewSessionPage {
@@ -131,13 +132,14 @@ export default class NewSessionPage {
             const tile = e.target.closest('.app-tile');
             if (!tile || tile.hidden) return;
             if (tile.dataset.special === 'agent') this.handlers.onAgent(tile);
+            else if (tile.dataset.special === 'api') this.handlers.onApi?.(tile);
             // Anotações is one shared notebook, not something to name/point at a folder - no form needed.
             else if (tile.dataset.kind === 'notes') this.handlers.onCreate({ kind: 'notes' });
             else this.showForm(tile.dataset.kind, { fixed: true });
         });
         this.el.querySelectorAll('[data-action="back"]').forEach(btn => btn.addEventListener('click', () => this.showGrid()));
         this.el.querySelector('.ns-close').addEventListener('click', () => this.handlers.onCancel());
-        this.el.querySelector('.ns-settings').addEventListener('click', () => { window.location.href = `${basePath()}/admin`; });
+        this.el.querySelector('.ns-settings').addEventListener('click', e => this.handlers.onSettings?.(e.currentTarget));
         this.el.addEventListener('keydown', e => {
             if (e.key !== 'Escape') return;
             e.preventDefault();

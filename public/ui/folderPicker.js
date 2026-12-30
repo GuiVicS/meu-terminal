@@ -87,7 +87,7 @@ function browseFolders(start, onPick) {
  */
 export async function openFolderMenu(anchor, { current, agent = '', startsNew = false, onPick }) {
     const { folders = [] } = await getJson(`agent-folders?${new URLSearchParams({ agent })}`).catch(() => ({}));
-    const list = [...new Set([current, ...folders].filter(Boolean))].slice(0, 8);
+    const list = [...new Set([current, '/root', ...folders].filter(Boolean))].slice(0, 8);
     showMenu([
         ...(startsNew ? [{ label: 'Abrir nova conversa em:', disabled: true }] : []),
         ...list.map(path => ({

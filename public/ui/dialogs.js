@@ -161,10 +161,9 @@ function mountCommandsAdmin(section, commands) {
 
 /**
  * Builds every settings section (quick commands, terminal, interface, session, pairing, push,
- * agent UI) into `body`. Used by both the settings popup and the /admin page, so this is the
- * single place that owns the markup and the wiring - neither caller re-implements any of it.
- * Each top-level section carries data-page="<slug>" so a page-based UI (like /admin) can show
- * one at a time; the popup ignores it and just shows everything in one scroll, as before.
+ * agent UI) into `body`. Mounted by ui/settingsSheet.js; this is the single place that owns
+ * the markup and the wiring.
+ * Each top-level section carries data-page="<slug>": the sheet shows one at a time.
  * @param {HTMLElement} body
  * @param {import('../managers/settings.js').default} settings
  * @param {() => any} getSession - active session (for read-only shell info)
@@ -259,7 +258,7 @@ export function mountSettingsSections(body, { settings, getSession, commands }) 
             <h3 class="section-label">Sessão</h3>
             <label class="setting setting-stack">
                 <span class="setting-text">Diretório padrão
-                    <span class="setting-help">Usado em novas sessões. Vazio = diretório padrão do servidor</span></span>
+                    <span class="setting-help">Usado em novos terminais. Vazio = diretório padrão do servidor. Conversas novas com agentes sempre abrem em /root.</span></span>
                 <input type="text" class="mono" data-setting="defaultCwd" placeholder="~"
                     autocapitalize="off" autocorrect="off" spellcheck="false">
             </label>
@@ -514,7 +513,7 @@ export function mountSettingsSections(body, { settings, getSession, commands }) 
     const loadAgentPrefs = () => Promise.all([agentApi('GET', 'agents'), agentApi('GET', 'agent-prefs')])
         .then(([info, prefs]) => {
             agentList = info.agents;
-            // A class, not `hidden`: /admin's router owns `hidden` (which page is showing)
+            // A class, not `hidden`: the sheet owns `hidden` (which page is showing)
             body.querySelector('.agent-ui-section').classList.toggle('is-off', !info.enabled);
             renderAgentPrefs(agentList, prefs);
         })
@@ -537,25 +536,6 @@ export function mountSettingsSections(body, { settings, getSession, commands }) 
             loadAgentPrefs();
         },
         stopPair,
-    };
-}
-
-/**
- * Settings popup (the `<dialog>` wrapper). Every control maps to a real setting in SettingsManager.
- * @param {import('../managers/settings.js').default} settings
- * @param {() => any} getSession - active session (for read-only shell info)
- * @param {import('../managers/commands.js').default} commands - quick commands (server)
- */
-export function createSettingsDialog(settings, getSession, commands) {
-    const dialog = createDialog('settings-dialog', 'Configurações');
-    const body = dialog.querySelector('.dialog-body');
-    const sections = mountSettingsSections(body, { settings, getSession, commands });
-    dialog.addEventListener('close', sections.stopPair);
-    return {
-        open() {
-            sections.refresh();
-            dialog.showModal();
-        },
     };
 }
 
