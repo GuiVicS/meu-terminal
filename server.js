@@ -34,7 +34,6 @@ const { registerRemote, REMOTE_PUBLIC_PATHS, REMOTE_CROSS_ORIGIN_PATHS } = requi
 const { FileManager, FileError } = require('./scripts/file-manager');
 const { LiveServers } = require('./scripts/live-server');
 const { PushNotifier } = require('./scripts/push');
-const { WhatsAppBot } = require('./scripts/whatsapp/bot');
 const { AiApiStore } = require('./scripts/ai-api/store');
 const { registerAiApi } = require('./scripts/ai-api/routes');
 const QRCode = require('qrcode');
@@ -1010,23 +1009,10 @@ const agentLauncher = new AgentLauncher({
     defaultRoute: agent => (agent === 'claude' && terminalRoute() !== DEFAULT_ROUTE ? terminalRoute() : null),
     log: debugLog,
 });
-// Agente no WhatsApp (Configurações → WhatsApp): um grupo controla os agentes pela Evolution API
-const whatsappBot = new WhatsAppBot({
-    gateway: agentGateway,
-    accounts: agentAccounts,
-    meta: { get: key => sessionStore.getMeta(key), set: (key, value) => sessionStore.setMeta(key, value) },
-    dataDir: path.join(HOME_DIR, '.meuterminal', 'whatsapp'),
-    home: HOME_DIR,
-    // Python com faster-whisper, pypdf, python-docx, openpyxl e python-pptx (transcrição e documentos)
-    pythonCandidates: [process.env.MT_WA_PYTHON, path.join(HOME_DIR, 'claude', 'venvs', 'whisper', 'bin', 'python')].filter(Boolean),
-    log: (...a) => console.log(...a),
-});
-whatsappBot.start();
-
 const mcpDeps = {
     sessions, store: sessionStore, browsers, files: FILES_ENABLED ? files : null,
     listPorts: exclude => listPorts([...exclude, ...live.ports]), normalizeUrl, port: Number(PORT),
-    live, setLiveReload, agentTerminal, notifier: () => notifier, whatsapp: () => whatsappBot,
+    live, setLiveReload, agentTerminal, notifier: () => notifier,
 };
 const mcpHandler = createMcpHandler(mcpDeps);
 
@@ -1439,21 +1425,6 @@ app.delete(BASE_PATH + '/api/integrations/mcp/:name', integrationRoute(async (re
 app.post(BASE_PATH + '/api/integrations/skills/install', integrationRoute(async (req, res) => res.json(await integrations.installSkill(req.body?.path))));
 app.post(BASE_PATH + '/api/integrations/skills/:name/spread', integrationRoute(async (req, res) => res.json(await integrations.spreadSkill(req.params.name))));
 app.delete(BASE_PATH + '/api/integrations/skills/:name', integrationRoute(async (req, res) => res.json(await integrations.removeSkill(req.params.name))));
-
-// Agente no WhatsApp: conector da Evolution (endereço, chave, instância, grupo) e teste
-app.get(BASE_PATH + '/api/whatsapp', accountRoute(async (req, res) => res.json(whatsappBot.publicConfig())));
-app.put(BASE_PATH + '/api/whatsapp', accountRoute(async (req, res) => res.json(whatsappBot.updateConfig(req.body || {}))));
-// Grupos da instância (com os valores do formulário, mesmo antes de salvar)
-app.post(BASE_PATH + '/api/whatsapp/groups', accountRoute(async (req, res) => res.json(await whatsappBot.client(req.body || {}).groups())));
-app.post(BASE_PATH + '/api/whatsapp/test', accountRoute(async (req, res) => {
-    const client = whatsappBot.client(req.body || {});
-    const state = await client.connectionState();
-    const connection = state?.instance?.state || 'desconhecido';
-    whatsappBot.status.connection = connection;
-    let sent = false;
-    if (req.body?.send && whatsappBot.config().groupId) sent = !!(await whatsappBot.reply('👋 Conexão com o MeuTerminal ok. Mande *-help* para ver os comandos.'));
-    res.json({ connection, sent });
-}));
 
 app.get(BASE_PATH + '/api/agent-accounts', accountRoute(async (req, res) => {
     const agent = String(req.query.agent || '');

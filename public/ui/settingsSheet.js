@@ -14,7 +14,6 @@ const GROUPS = [
     [
         { slug: 'api-ia', label: 'API da IA', hint: 'Chaves e documentação', icon: 'codeXml', color: 'blue', mount: lazy('iaapi', 'mountIaApiSection') },
         { slug: 'ponte', label: 'Ponte com o Claude', icon: 'link', color: 'orange', mount: lazy('remote', 'mountRemoteSection') },
-        { slug: 'whatsapp', label: 'WhatsApp', icon: 'smartphone', color: 'green', mount: lazy('whatsapp', 'mountWhatsAppSection') },
         { slug: 'webhooks', label: 'Webhooks', icon: 'webhook', color: 'pink', flag: 'webhooksAvailable', mount: lazy('webhooks', 'mountWebhooksSection') },
     ],
     [
