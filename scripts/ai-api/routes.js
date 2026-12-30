@@ -382,12 +382,43 @@ function registerAiApi({ app, basePath, store, env, home, which, accounts, admin
     app.get(basePath + '/api/ia-api/keys', adminRoute(async (req, res) => res.json(store.list())));
     app.get(basePath + '/api/ia-api/agents', adminRoute(async (req, res) => {
         const av = await availableAgents(req.query.refresh === '1');
-        res.json({ agents: AGENTS.map(id => ({ id, label: AGENT_LABELS[id], model: id === 'aleatorio' ? 'aleatorio' : PUBLIC_NAMES[id], ...(av[id] || { installed: readyList(av).length > 0, loggedIn: readyList(av).length > 0 }) })) });
+        res.json({ limits: { timeoutSec: Math.round(TIMEOUT_MS / 1000), perKey: MAX_PER_KEY, global: MAX_GLOBAL }, agents: AGENTS.map(id => ({ id, label: AGENT_LABELS[id], model: id === 'aleatorio' ? 'aleatorio' : PUBLIC_NAMES[id], ...(av[id] || { installed: readyList(av).length > 0, loggedIn: readyList(av).length > 0 }) })) });
     }));
     app.post(basePath + '/api/ia-api/keys', adminRoute(async (req, res) => {
         const b = req.body || {};
         const { key, secret } = store.create({ name: b.name, agent: b.agent, model: b.model, cwd: b.cwd, allowTools: !!b.allowTools });
         res.status(201).json({ ...key, secret });
+    }));
+    /** A chave ativa da rota, ou responde o erro. */
+    const activeKey = req => {
+        const key = store.get(req.params.id);
+        if (!key) throw new HttpError(404, 'Chave não encontrada.');
+        if (key.revoked) throw new HttpError(400, 'Esta chave foi revogada.');
+        return key;
+    };
+    app.patch(basePath + '/api/ia-api/keys/:id', adminRoute(async (req, res) => {
+        const b = req.body || {};
+        const key = activeKey(req);
+        res.json(store.update(key.id, { name: b.name, agent: b.agent, model: b.model, cwd: b.cwd, allowTools: b.allowTools }));
+    }));
+    app.post(basePath + '/api/ia-api/keys/:id/rotate', adminRoute(async (req, res) => {
+        const { key, secret } = store.rotate(activeKey(req).id);
+        res.json({ ...key, secret });
+    }));
+    // "Testar": roda a chave pela própria tela, sem precisar do segredo (que não fica guardado)
+    app.post(basePath + '/api/ia-api/keys/:id/test', adminRoute(async (req, res) => {
+        const key = activeKey(req);
+        const prompt = String(req.body?.prompt || '').trim().slice(0, 4000) || 'Responda apenas: ok';
+        const startedAt = Date.now();
+        try {
+            const r = await execute({ key, req, res, prompt, system: '', requestedModel: '', json: false, stream: false });
+            logCall({ key, endpoint: 'teste', stream: false, startedAt, agent: r.agent, usage: r.usage });
+            res.json({ ok: true, text: r.text, agent: PUBLIC_NAMES[r.agent], durationMs: Date.now() - startedAt });
+        } catch (e) {
+            if (e instanceof AgentFailure) logCall({ key, endpoint: 'teste', stream: false, startedAt, agent: e.agent, error: e });
+            else if (!(e instanceof HttpError)) throw e;
+            if (!res.writableEnded && !res.destroyed) res.json({ ok: false, error: e.message, durationMs: Date.now() - startedAt });
+        }
     }));
     app.delete(basePath + '/api/ia-api/keys/:id', adminRoute(async (req, res) => {
         const key = store.get(req.params.id);

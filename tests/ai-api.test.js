@@ -101,3 +101,23 @@ test('runAgent: own temp folder per call, removed afterwards; key folder is used
     assert.equal(fs.existsSync(dir), false);
     await assert.rejects(runAgent({ agent: 'opencode', prompt: 'x', env, home: os.tmpdir(), cwd: '/nao/existe' }), /não existe/);
 });
+
+test('chave: editar mantém o segredo, gerar novo troca, revogada não muda', () => {
+    const { DatabaseSync } = require('node:sqlite');
+    const { AiApiStore } = require('../scripts/ai-api/store');
+    const store = new AiApiStore(new DatabaseSync(':memory:'));
+    const { key, secret } = store.create({ name: 'CRM', agent: 'claude' });
+    const edited = store.update(key.id, { name: 'CRM 2', agent: 'aleatorio', allowTools: true });
+    assert.equal(edited.name, 'CRM 2');
+    assert.equal(edited.agent, 'aleatorio');
+    assert.equal(edited.allowTools, true);
+    assert.equal(store.verify(secret).id, key.id);
+    assert.equal(store.update(key.id, { model: 'x' }).name, 'CRM 2'); // campo ausente fica
+    assert.throws(() => store.update(key.id, { cwd: 'relativa' }), /caminho absoluto/);
+    const rotated = store.rotate(key.id);
+    assert.equal(store.verify(secret), null);
+    assert.equal(store.verify(rotated.secret).id, key.id);
+    store.revoke(key.id);
+    assert.equal(store.update(key.id, { name: 'x' }), null);
+    assert.equal(store.rotate(key.id), null);
+});

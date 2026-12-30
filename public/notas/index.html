@@ -26,12 +26,12 @@
     <meta name="apple-mobile-web-app-title" content="Anotações">
     <title>Anotações</title>
     <!-- Relative paths here resolve against BASE_PATH + "/" (this page has no trailing slash in its
-         URL, "/notas"), same as /admin: no "../" needed, and it still works under a BASE_PATH. -->
+         URL, "/notas"), same as index.html: no "../" needed, and it still works under a BASE_PATH. -->
     <link rel="preload" href="assets/fonts/Inter-Regular.woff2" as="font" type="font/woff2" crossorigin>
     <script src="config.js"></script>
     <script>
         // Same bootstrap as the main app: apply the saved theme before first paint (shared storage key,
-        // so the theme picked in MeuTerminal or /admin carries over here too).
+        // so the theme picked in MeuTerminal carries over here too).
         (function () {
             var theme = 'dark';
             try {

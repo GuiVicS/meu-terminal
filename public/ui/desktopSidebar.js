@@ -275,7 +275,7 @@ export default class DesktopSidebar {
 
     newConversation() {
         haptic('light');
-        return this.ws.createAgent(this.agent, this.ws.settings?.get('defaultCwd') || this.ws.currentFolder());
+        return this.ws.createAgent(this.agent, '~');
     }
 
     /** Mostra (pede a senha) ou esconde e tranca de novo as conversas trancadas. */

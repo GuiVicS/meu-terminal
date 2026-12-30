@@ -1,6 +1,6 @@
 /**
  * addonPanels.js
- * As telas dos complementos dentro de Configurações → Complementos (admin/addons.js "Abrir"):
+ * As telas dos complementos dentro de Configurações → Complementos (settings/addons.js "Abrir"):
  * o servidor fala com cada serviço (scripts/addon-bridges.js), então não há painel no navegador
  * nem login próprio. Cada tela recebe { load, call, toast }.
  */

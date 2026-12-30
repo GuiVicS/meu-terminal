@@ -1,6 +1,6 @@
 /**
  * webhooks.js
- * /admin webhooks section (Phase 3 of docs/PLANO-WEBHOOKS.md): list, create from a preset or
+ * Configurações → Webhooks (Phase 3 of docs/PLANO-WEBHOOKS.md): list, create from a preset or
  * blank, edit (general/action/inputs/execution/access tabs), run manually with a live-ish
  * result, and history. No public route yet (phases 4-5) - "Executar agora" here is the only way
  * to trigger a webhook right now.

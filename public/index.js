@@ -17,7 +17,7 @@ import { relativeTime } from './ui/newSession.js';
 import ViewportManager from './ui/viewport.js';
 import StatusBar from './ui/statusBar.js';
 import ShortcutBar from './ui/shortcutBar.js';
-import { createSettingsDialog, createShortcutsDialog } from './ui/dialogs.js';
+import { createShortcutsDialog } from './ui/dialogs.js';
 import { showMenu } from './ui/contextMenu.js';
 import { icon } from './ui/icons.js';
 import { sessionIcon } from './ui/sessionSheet.js';
@@ -26,7 +26,7 @@ import DesktopSidebar from './ui/desktopSidebar.js';
 import { openCommandPalette } from './ui/commandPalette.js';
 import { autoEnhanceSelects } from './ui/select.js';
 import AgentLaunch from './ui/agentLaunch.js';
-import { isCoarse, isHandset, isIphonePortrait, isPhoneScreen } from './ui/device.js';
+import { isCoarse, isHandset, isPhoneScreen } from './ui/device.js';
 import { openSettingsSheet } from './ui/settingsSheet.js';
 import { toast } from './ui/toast.js';
 import { haptic } from './ui/haptics.js';
@@ -89,7 +89,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     // ---------- quick commands & clipboard ----------
     let workspace;
     let sidebar = null; // desktop: barra lateral (criada quando a tela é de desktop)
-    let settingsDialog;
     const commands = new CommandsManager();
     commands.load().catch(e => console.warn('Could not load quick commands:', e));
     const clipboard = new ClipboardHistory();
@@ -118,7 +117,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 badge: item.run ? 'Enter' : '',
                 onSelect: () => runCommand(item),
             })),
-            actions: [{ label: 'Gerenciar comandos', onClick: () => (document.documentElement.hasAttribute('data-desktop') ? openSettings('comandos') : settingsDialog.open()) }],
+            actions: [{ label: 'Gerenciar comandos', onClick: () => openSettings('comandos') }],
         });
     };
 
@@ -322,20 +321,22 @@ document.addEventListener('DOMContentLoaded', async () => {
     syncExpanded();
 
     // ---------- dialogs ----------
-    settingsDialog = createSettingsDialog(settings, () => workspace?.active, commands);
-    /**
-     * Configurações. Phones (glass layout, portrait): a sheet inside the app (ui/settingsSheet.js),
-     * optionally straight at a section - going to /admin would reload every tab. Desktop: /admin.
-     */
+    /** Configurações: a mesma tela em todos os aparelhos (ui/settingsSheet.js), sem sair do app. */
     function openSettings(section, source = menuBtn) {
-        // Celular: página inteira; desktop: janela estilo Ajustes do macOS (a mesma tela, CSS diferente)
-        if (isIphonePortrait() || document.documentElement.hasAttribute('data-desktop')) {
-            openSettingsSheet({ settings, getSession: () => workspace?.active, commands, section, source });
-            return;
-        }
-        window.location.href = joinPath(section ? `admin#${section}` : 'admin');
+        openSettingsSheet({ settings, getSession: () => workspace?.active, commands, section, source });
     }
     const agentLaunch = new AgentLaunch();
+    // Endereço antigo (/admin#secao, redirecionado pelo servidor para /?config#secao)
+    const openLinkedSettings = () => {
+        const url = new URL(window.location.href);
+        if (!url.searchParams.has('config')) return;
+        const section = url.hash.slice(1);
+        url.searchParams.delete('config');
+        url.hash = '';
+        window.history.replaceState(window.history.state, '', url);
+        openSettings(section || undefined);
+    };
+    setTimeout(openLinkedSettings, 0); // depois que o workspace existe
 
     // ---------- workspace ----------
     workspace = new TerminalManager({
@@ -390,6 +391,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             onAction: action => {
                 if (action === 'fullscreen') toggleFullscreen();
                 else if (action === 'settings') openSettings();
+                else if (action === 'api-ia') openSettings('api-ia');
             },
         },
     });
@@ -426,9 +428,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     syncConvBtn();
 
     // ---------- desktop: barra lateral e atalhos (docs/PLANO-DESKTOP.md) ----------
-    // Tablet (toque) deitado também ganha o layout de PC, com ajustes para o dedo ([data-tablet])
-    const isDesktopNow = () => !document.documentElement.hasAttribute('data-iphone')
-        && window.innerWidth >= 900 && (!isCoarse() || window.innerWidth > window.innerHeight);
+    // Tudo que não é celular usa o layout de PC; no toque, com ajustes para o dedo ([data-tablet])
+    const isDesktopNow = () => !document.documentElement.hasAttribute('data-iphone');
     const ensureSidebar = () => {
         const on = isDesktopNow();
         const was = document.documentElement.hasAttribute('data-desktop');
@@ -451,6 +452,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         const actions = [
             { group: 'Ações', label: 'Nova conversa', icon: 'plus', hint: mac ? '⌘⇧O' : 'Ctrl+Alt+J', run: () => sidebar.newConversation() },
             { group: 'Ações', label: 'Configurações', icon: 'settings', run: () => openSettings() },
+            { group: 'Ações', label: 'API da IA (chaves e documentação)', icon: 'codeXml', run: () => openSettings('api-ia') },
             { group: 'Ações', label: 'Mostrar/recolher a barra lateral', icon: 'panelLeft', hint: mac ? '⌘B' : 'Ctrl+Alt+L', run: () => sidebar.toggle() },
             { group: 'Ações', label: 'Atalhos de teclado', icon: 'keyboard', run: () => shortcutsDialog.open() },
         ];
@@ -503,6 +505,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     };
 
     const appItems = () => [
+        { label: 'API da IA', icon: 'codeXml', run: () => openSettings('api-ia') },
         { label: 'Configurações', icon: 'settings', run: () => openSettings() },
         { label: 'Guia do app', icon: 'info', run: () => window.open(joinPath('guia'), '_blank', 'noopener') },
         ...(config.isPinRequired ? [{ label: 'Sair', icon: 'logout', danger: true, run: logout }] : []),
@@ -545,6 +548,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             { label: dark ? 'Tema claro' : 'Tema escuro', icon: dark ? 'sun' : 'moon',
                 run: () => settings.set('theme', dark ? 'light' : 'dark') },
             'separator',
+            { label: 'API da IA', icon: 'codeXml', run: () => openSettings('api-ia') },
             { label: 'Configurações', icon: 'settings', hint: `${c}+,`, run: () => openSettings() },
             { label: 'Guia do app', icon: 'info', run: () => window.open(joinPath('guia'), '_blank', 'noopener') },
         ];

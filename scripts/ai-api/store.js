@@ -29,6 +29,19 @@ function toKey(row) {
     };
 }
 
+const newSecret = () => KEY_PREFIX + crypto.randomBytes(32).toString('base64url');
+
+/** Valida e limpa os campos que a pessoa escolhe numa chave. */
+function cleanFields({ name, agent, model, cwd }) {
+    const bad = message => Object.assign(new Error(message), { status: 400 });
+    const v = { name: String(name || '').trim().slice(0, 80), agent, model: String(model || '').trim().slice(0, 120), cwd: String(cwd || '').trim().slice(0, 500) };
+    if (!v.name) throw bad('Dê um nome à chave.');
+    if (!AGENTS.includes(v.agent)) throw bad('Agente inválido.');
+    if (v.model && !/^[\w.:/@+-]+$/.test(v.model)) throw bad('Modelo inválido.');
+    if (v.cwd && !v.cwd.startsWith('/') && !v.cwd.startsWith('~')) throw bad('A pasta precisa ser um caminho absoluto (ou começar com ~).');
+    return v;
+}
+
 class AiApiStore {
     /** @param {import('node:sqlite').DatabaseSync} db */
     constructor(db) {
@@ -74,21 +87,34 @@ class AiApiStore {
 
     /** @returns {{ key: object, secret: string }} secret = a chave inteira (só agora) */
     create({ name, agent, model = '', cwd = '', allowTools = false }) {
-        const cleanName = String(name || '').trim().slice(0, 80);
-        if (!cleanName) throw Object.assign(new Error('Dê um nome à chave.'), { status: 400 });
-        if (!AGENTS.includes(agent)) throw Object.assign(new Error('Agente inválido.'), { status: 400 });
-        const cleanModel = String(model || '').trim().slice(0, 120);
-        if (cleanModel && !/^[\w.:/@+-]+$/.test(cleanModel)) throw Object.assign(new Error('Modelo inválido.'), { status: 400 });
-        const cleanCwd = String(cwd || '').trim().slice(0, 500);
-        if (cleanCwd && !cleanCwd.startsWith('/') && !cleanCwd.startsWith('~')) {
-            throw Object.assign(new Error('A pasta precisa ser um caminho absoluto (ou começar com ~).'), { status: 400 });
-        }
-        const secret = KEY_PREFIX + crypto.randomBytes(32).toString('base64url');
+        const v = cleanFields({ name, agent, model, cwd });
+        const secret = newSecret();
         const id = crypto.randomUUID();
         this.db.prepare(`INSERT INTO ia_api_keys (id, name, prefix, hash, agent, model, cwd, allow_tools, created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-            .run(id, cleanName, secret.slice(0, KEY_PREFIX.length + 6), hashKey(secret), agent, cleanModel || null, cleanCwd || null, allowTools ? 1 : 0, Date.now());
+            .run(id, v.name, secret.slice(0, KEY_PREFIX.length + 6), hashKey(secret), v.agent, v.model || null, v.cwd || null, allowTools ? 1 : 0, Date.now());
         return { key: this.get(id), secret };
+    }
+
+    /** Muda os dados de uma chave ativa (o segredo continua o mesmo). Campo ausente fica como está. */
+    update(id, fields = {}) {
+        const key = this.get(id);
+        if (!key || key.revoked) return null;
+        const v = cleanFields({ name: fields.name ?? key.name, agent: fields.agent ?? key.agent, model: fields.model ?? key.model, cwd: fields.cwd ?? key.cwd });
+        const allowTools = fields.allowTools === undefined ? key.allowTools : !!fields.allowTools;
+        this.db.prepare('UPDATE ia_api_keys SET name = ?, agent = ?, model = ?, cwd = ?, allow_tools = ? WHERE id = ?')
+            .run(v.name, v.agent, v.model || null, v.cwd || null, allowTools ? 1 : 0, key.id);
+        return this.get(key.id);
+    }
+
+    /** Segredo novo para a mesma chave: o antigo deixa de valer na hora. */
+    rotate(id) {
+        const key = this.get(id);
+        if (!key || key.revoked) return null;
+        const secret = newSecret();
+        this.db.prepare('UPDATE ia_api_keys SET prefix = ?, hash = ? WHERE id = ?')
+            .run(secret.slice(0, KEY_PREFIX.length + 6), hashKey(secret), key.id);
+        return { key: this.get(key.id), secret };
     }
 
     revoke(id) {

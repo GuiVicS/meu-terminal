@@ -381,7 +381,8 @@ app.get(BASE_PATH + '/guia', (req, res) => {
 // Admin page (settings as a full page instead of the popup; opens in its own tab).
 // Not in publicPaths, so it goes through the same login as everything else.
 app.get(BASE_PATH + '/admin', (req, res) => {
-    res.sendFile(path.join(__dirname, 'public', 'admin', 'index.html'), noStore);
+    // A página antiga saiu: links salvos (/admin#secao; o navegador mantém o #) abrem a tela nova
+    res.redirect(302, BASE_PATH + '/?config');
 });
 
 // Standalone notes-only app: its own page, its own installable PWA (manifest.json below, own icon),

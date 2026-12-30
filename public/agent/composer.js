@@ -166,6 +166,15 @@ export default class Composer {
             if (e.target === backdrop || e.target.closest('.ag-sheet-close')) this.closeSheet();
         });
         this.ui.settingsBtn.addEventListener('click', () => this.openSheet());
+        const folderRow = document.createElement('div');
+        folderRow.className = 'ag-folder-row';
+        folderRow.hidden = true;
+        folderRow.addEventListener('click', e => {
+            const btn = e.target.closest('[data-folder]');
+            if (btn) this.opts.onFolder?.(btn);
+        });
+        this.ui.form.before(folderRow);
+        this.ui.folderRow = folderRow;
         this.onSheetKey = e => {
             if (e.key === 'Escape' && !backdrop.hidden) this.closeSheet();
         };
@@ -548,11 +557,18 @@ export default class Composer {
         if (folder) {
             // Dá para escolher a pasta sempre que o dono da aba permitir
             const can = !!this.opts.canChangeFolder?.();
-            const name = esc(folder.split('/').filter(Boolean).pop() || folder);
+            // No celular o caminho (com ~ no lugar de /root); no PC só o nome da pasta
+            const name = esc(IPHONE ? folder.replace(/^\/root(?=\/|$)/, '~') : folder.split('/').filter(Boolean).pop() || folder);
             const inner = `${icon('folder', 15)}<span>${name}</span>${can ? icon('chevronDown', 14) : ''}`;
             parts.unshift(can
                 ? `<button type="button" class="ag-folder ag-folder-btn" data-folder title="${esc(folder)}" aria-label="Escolher a pasta da conversa">${inner}</button>`
                 : `<span class="ag-folder" title="${esc(folder)}">${inner}</span>`);
+        }
+        // Celular: a pasta não vai para a folha de ajustes; fica à vista, acima do campo
+        const folderRow = IPHONE && folder ? parts.shift() : '';
+        if (this.ui.folderRow) {
+            this.ui.folderRow.innerHTML = folderRow;
+            this.ui.folderRow.hidden = !folderRow;
         }
         this.ui.selectors.innerHTML = parts.join('');
         this.ui.selectors.hidden = !parts.length;

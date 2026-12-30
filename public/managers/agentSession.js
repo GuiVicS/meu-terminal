@@ -1109,15 +1109,15 @@ export default class AgentSession {
         // Loading a long conversation from the terminal takes a few seconds
         if (body.resumeAcpSessionId) toast(`Abrindo "${body.title || 'conversa'}"…`);
         // Na mesma aba (uma aba por agente; a anterior segue na lista lateral)
-        // Conversa nova: na pasta padrão, se houver
-        const cwd = (!body.resumeAcpSessionId && this.settings.get('defaultCwd')) || this.cwd;
+        // Conversa nova: sempre em /root (a home do servidor); outra pasta só quando escolhida
+        const cwd = body.resumeAcpSessionId ? this.cwd : '~';
         return api('POST', 'agent-sessions', { agent: this.session.agent, cwd, afterId: this.id, intoTab: this.id, ...body })
             .then(data => this.hooks.showTab?.(data.tab.id))
             .catch(e => toast(e.message, { tone: 'error' }));
     }
 
     /**
-     * Pasta da conversa: a escolhida vira a padrão das próximas. Conversa em andamento não troca de
+     * Pasta desta conversa (a próxima nova volta para /root). Conversa em andamento não troca de
      * pasta (o agente já trabalha nela): a escolha abre uma nova, e esta segue na lista.
      */
     chooseFolder(anchor) {
@@ -1125,10 +1125,7 @@ export default class AgentSession {
             current: this.cwd,
             startsNew: !!this.hasConversation,
             agent: this.session?.agent || '',
-            onPick: path => {
-                this.settings.set('defaultCwd', path);
-                return this.startConversation({ cwd: path });
-            },
+            onPick: path => this.startConversation({ cwd: path }),
         });
     }
 
